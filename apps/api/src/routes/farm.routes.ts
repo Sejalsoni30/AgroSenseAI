@@ -81,6 +81,10 @@ const ZoneCreateSchema = z.object({
   areaHa: z.number().positive(),
   rootDepthM: z.number().positive(),
   irrigationType: z.enum(['drip', 'sprinkler', 'flood', 'furrow']).optional(),
+  location: z.object({
+    latitude: z.number(),
+    longitude: z.number()
+  }).optional(),
   sensorId: z.string().optional()
 });
 
@@ -95,6 +99,10 @@ router.post('/zones', async (req: AuthRequest, res: Response, next: NextFunction
 
     const zone = await Zone.create({
       ...data,
+      location: data.location || {
+        latitude: farm.location.latitude,
+        longitude: farm.location.longitude,
+      },
       isDemo: farm.isDemo,
       source: 'manual'
     });

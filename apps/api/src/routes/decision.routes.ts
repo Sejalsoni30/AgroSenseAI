@@ -74,7 +74,10 @@ const RunDecisionSchema = z.object({
   heartbeatAgeSeconds: z.number().optional(),
   isConnected: z.boolean().optional(),
   ecDsM: z.number().optional(),
-  probeId: z.string().optional()
+  probeId: z.string().optional(),
+  incomingRainNext6hMm: z.number().optional(),
+  incomingRainProbPct: z.number().optional(),
+  rainEtaMinutes: z.number().nullable().optional()
 });
 
 router.post('/evaluate', async (req: AuthRequest, res: Response, next: NextFunction) => {
@@ -118,12 +121,16 @@ router.post('/evaluate', async (req: AuthRequest, res: Response, next: NextFunct
       timestamp: new Date().toISOString(),
       recent_moisture_history: recentMoistures,
       weather_forecast: data.weatherForecast,
-      latitude_deg: farm.location.latitude,
+      latitude_deg: zone.location?.latitude ?? farm.location.latitude,
+      longitude_deg: zone.location?.longitude ?? farm.location.longitude,
       root_depth_m: zone.rootDepthM,
       heartbeat_age_seconds: data.heartbeatAgeSeconds,
       is_connected: data.isConnected ?? true,
       ec_ds_m: data.ecDsM,
-      probe_id: data.probeId || zone.sensorId
+      probe_id: data.probeId || zone.sensorId,
+      incoming_rain_next_6h_mm: data.incomingRainNext6hMm,
+      incoming_rain_prob_pct: data.incomingRainProbPct,
+      rain_eta_minutes: data.rainEtaMinutes
     };
 
     // Execute Python Decision Engine
@@ -138,6 +145,8 @@ router.post('/evaluate', async (req: AuthRequest, res: Response, next: NextFunct
       decision: engineResult.decision,
       confidenceBand: engineResult.confidence_band,
       abstentionReason: engineResult.abstention_reason,
+      autoPausedForRain: Boolean(engineResult.auto_paused_for_rain),
+      radarPauseInfo: engineResult.radar_pause_info,
       reliabilityScore: engineResult.reliability.reliability_score,
       reliabilityStatus: engineResult.reliability.status_category,
       penalties: engineResult.reliability.penalties,

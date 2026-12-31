@@ -18,7 +18,9 @@ def generate_counterfactuals_and_explanation(
     etc_mm: float,
     reliability_score: float,
     provenance: Dict[str, Any],
-    abstention_reason: str = None
+    abstention_reason: str = None,
+    auto_paused_for_rain: bool = False,
+    radar_pause_info: Dict[str, Any] = None,
 ) -> Dict[str, Any]:
     """
     Computes key hydrologic driver contributions and counterfactual thresholds
@@ -64,7 +66,29 @@ def generate_counterfactuals_and_explanation(
     counterfactuals = []
     counterfactuals_hi = []
 
-    if decision == "NO_IRRIGATION_NEEDED":
+    if auto_paused_for_rain and radar_pause_info:
+        incoming_mm = float(radar_pause_info.get("incoming_rain_6h_mm", forecast_rain_mm))
+        prob_pct = float(radar_pause_info.get("probability_pct", 70.0))
+        eta_min = radar_pause_info.get("eta_minutes")
+        eta_label = f"in ~{eta_min}m" if eta_min is not None else "within 6h"
+        pause_floor_mm = 2.5
+
+        counterfactuals.append({
+            "trigger": f"Incoming radar storm dissipates below {pause_floor_mm:.1f} mm (or probability drops < 50%)",
+            "trigger_hi": f"आने वाला रडार तूफान {pause_floor_mm:.1f} मिमी से कम रह जाए (या संभावना < 50% हो)",
+            "current_value": f"{incoming_mm:.1f} mm ({prob_pct:.0f}% {eta_label})",
+            "required_delta": f"-{max(0.0, incoming_mm - pause_floor_mm):.1f} mm",
+            "flips_decision_to": "IRRIGATE"
+        })
+        emergency_theta = max(0.05, theta_refill_threshold - 0.03)
+        counterfactuals.append({
+            "trigger": f"Root-zone depletion intensifies below {emergency_theta*100:.1f}% before storm arrival",
+            "trigger_hi": f"बारिश आने से पहले जड़ क्षेत्र नमी {emergency_theta*100:.1f}% से नीचे गिर जाए",
+            "current_value": f"{soil_moisture_vol*100:.1f}%",
+            "required_delta": f"-{max(0.0, soil_moisture_vol - emergency_theta)*100:.1f}%",
+            "flips_decision_to": "IRRIGATE"
+        })
+    elif decision == "NO_IRRIGATION_NEEDED":
         # What would make it IRRIGATE?
         # a) Moisture drop to refill threshold
         counterfactuals.append({
@@ -85,11 +109,19 @@ def generate_counterfactuals_and_explanation(
                 "flips_decision_to": "IRRIGATE"
             })
     elif decision == "IRRIGATE":
-        # What would make it NO_IRRIGATION_NEEDED?
-        needed_rain_mm = round(net_deficit - raw_mm + 1.0, 1)
+        # What would make it NO_IRRIGATION_NEEDED or AUTO-PAUSE?
+        needed_rain_mm = max(2.5, round(net_deficit - raw_mm + 1.0, 1))
+        radar_pause_mm = 2.5
         counterfactuals.append({
-            "trigger": f"Incoming rainfall reaches {needed_rain_mm:.1f} mm before watering",
-            "trigger_hi": f"सिंचाई से पहले {needed_rain_mm:.1f} मिमी बारिश हो जाती है",
+            "trigger": f"Hyperlocal radar detects >= {radar_pause_mm:.1f} mm incoming rain (auto-pauses irrigation)",
+            "trigger_hi": f"स्थानीय रडार अगले 6 घंटों में >= {radar_pause_mm:.1f} मिमी बारिश दिखाए (Auto-Pause)",
+            "current_value": f"{forecast_rain_mm:.1f} mm",
+            "required_delta": f"+{max(0.0, radar_pause_mm - forecast_rain_mm):.1f} mm",
+            "flips_decision_to": "NO_IRRIGATION_NEEDED (AUTO-PAUSE)"
+        })
+        counterfactuals.append({
+            "trigger": f"Full rainfall offset reaches {needed_rain_mm:.1f} mm",
+            "trigger_hi": f"कुल प्रभावी वर्षा {needed_rain_mm:.1f} मिमी तक पहुंच जाए",
             "current_value": f"{forecast_rain_mm:.1f} mm",
             "required_delta": f"+{max(0.0, needed_rain_mm - forecast_rain_mm):.1f} mm",
             "flips_decision_to": "NO_IRRIGATION_NEEDED"
@@ -104,7 +136,14 @@ def generate_counterfactuals_and_explanation(
         })
 
     # 3. Bilingual Plain-Language Farmer Summary
-    if decision == "IRRIGATE":
+    if auto_paused_for_rain and radar_pause_info:
+        summary_en = radar_pause_info.get("reason_en") or (
+            "Irrigation auto-paused due to incoming hyperlocal rainfall detected on radar."
+        )
+        summary_hi = radar_pause_info.get("reason_hi") or (
+            "स्थानीय रडार पर आने वाली बारिश के कारण सिंचाई स्वचालित रूप से रोकी गई है।"
+        )
+    elif decision == "IRRIGATE":
         summary_en = (
             f"Irrigation is recommended. The crop root zone has depleted {dr_mm:.1f} mm, "
             f"exceeding the safe allowable limit ({raw_mm:.1f} mm). Expected rain ({p_eff_mm:.1f} mm) "

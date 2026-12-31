@@ -190,7 +190,9 @@ export const DashboardPage: React.FC = () => {
             </span>
             <div className="mt-2">
               <ConfidenceBadge
-                decision={latestDecision?.decision || 'NO_EVALUATION_YET'}
+                decision={latestFrame?.evaluation?.decision || latestDecision?.decision || 'NO_EVALUATION_YET'}
+                autoPausedForRain={Boolean(latestFrame?.evaluation?.auto_paused_for_rain ?? latestDecision?.autoPausedForRain)}
+                radarPauseInfo={latestFrame?.evaluation?.radar_pause_info ?? latestDecision?.radarPauseInfo}
                 size="sm"
               />
             </div>

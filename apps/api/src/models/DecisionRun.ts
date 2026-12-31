@@ -8,6 +8,8 @@ export interface IDecisionRun extends Document {
   decision: 'IRRIGATE' | 'NO_IRRIGATION_NEEDED' | 'INSUFFICIENT_DATA_VERIFY_MANUALLY';
   confidenceBand: string;
   abstentionReason?: string;
+  autoPausedForRain?: boolean;
+  radarPauseInfo?: Record<string, any>;
   reliabilityScore: number;
   reliabilityStatus: string;
   penalties: any[];
@@ -55,6 +57,8 @@ const DecisionRunSchema = new Schema<IDecisionRun>({
   },
   confidenceBand: { type: String, required: true },
   abstentionReason: { type: String },
+  autoPausedForRain: { type: Boolean, default: false },
+  radarPauseInfo: { type: Schema.Types.Mixed },
   reliabilityScore: { type: Number, required: true },
   reliabilityStatus: { type: String, required: true },
   penalties: [Schema.Types.Mixed],

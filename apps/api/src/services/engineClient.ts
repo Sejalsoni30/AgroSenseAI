@@ -25,11 +25,15 @@ export interface EngineEvaluatePayload {
   recent_moisture_history?: number[];
   weather_forecast?: any;
   latitude_deg?: number;
+  longitude_deg?: number;
   root_depth_m?: number;
   heartbeat_age_seconds?: number;
   is_connected?: boolean;
   ec_ds_m?: number;
   probe_id?: string;
+  incoming_rain_next_6h_mm?: number;
+  incoming_rain_prob_pct?: number;
+  rain_eta_minutes?: number | null;
 }
 
 export async function callEngineEvaluate(payload: EngineEvaluatePayload) {

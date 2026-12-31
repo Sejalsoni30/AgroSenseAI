@@ -1,5 +1,5 @@
 import React from 'react';
-import { Droplet, CheckCircle2, AlertOctagon, HelpCircle } from 'lucide-react';
+import { Droplet, CheckCircle2, AlertOctagon, HelpCircle, CloudRain } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 export type DecisionType = 'IRRIGATE' | 'NO_IRRIGATION_NEEDED' | 'INSUFFICIENT_DATA_VERIFY_MANUALLY' | string;
@@ -8,6 +8,14 @@ interface ConfidenceBadgeProps {
   decision: DecisionType;
   confidenceBand?: string;
   reliabilityScore?: number;
+  autoPausedForRain?: boolean;
+  radarPauseInfo?: {
+    paused?: boolean;
+    incoming_rain_6h_mm?: number;
+    probability_pct?: number;
+    eta_minutes?: number | null;
+    leaching_risk_prevented?: boolean;
+  } | null;
   size?: 'sm' | 'md' | 'lg';
 }
 
@@ -15,11 +23,22 @@ export const ConfidenceBadge: React.FC<ConfidenceBadgeProps> = ({
   decision,
   confidenceBand,
   reliabilityScore,
+  autoPausedForRain = false,
+  radarPauseInfo,
   size = 'md'
 }) => {
   const { t } = useTranslation();
 
   const getStyleAndIcon = () => {
+    if (autoPausedForRain && decision === 'NO_IRRIGATION_NEEDED') {
+      return {
+        bg: 'bg-sky-50 border-sky-400 text-sky-950',
+        badgeBg: 'bg-sky-600 text-white',
+        icon: <CloudRain className={size === 'lg' ? 'w-6 h-6' : 'w-4 h-4'} />,
+        label: 'AUTO-PAUSED (INCOMING RAIN RADAR)'
+      };
+    }
+
     switch (decision) {
       case 'IRRIGATE':
         return {
@@ -71,11 +90,17 @@ export const ConfidenceBadge: React.FC<ConfidenceBadgeProps> = ({
         </div>
         <div>
           <div className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
-            RECOMMENDED ACTION
+            {autoPausedForRain ? 'HYPERLOCAL RADAR AUTO-PAUSE ACTIVE' : 'RECOMMENDED ACTION'}
           </div>
           <div className="text-xl font-bold tracking-tight">
             {config.label}
           </div>
+          {autoPausedForRain && radarPauseInfo && (
+            <div className="text-xs font-semibold text-sky-800 mt-0.5">
+              Incoming {radarPauseInfo.incoming_rain_6h_mm} mm ({radarPauseInfo.probability_pct}% prob
+              {radarPauseInfo.eta_minutes ? `, ~${radarPauseInfo.eta_minutes}m ETA` : ''}) • Fertilizer Leaching Prevented
+            </div>
+          )}
         </div>
       </div>
 
@@ -98,4 +123,3 @@ export const ConfidenceBadge: React.FC<ConfidenceBadgeProps> = ({
     </div>
   );
 };
-

@@ -9,6 +9,10 @@ export interface IZone extends Document {
   areaHa: number;
   rootDepthM: number;
   irrigationType: 'drip' | 'sprinkler' | 'flood' | 'furrow';
+  location?: {
+    latitude: number;
+    longitude: number;
+  };
   sensorId?: string;
   isDemo: boolean;
   source: 'measured' | 'manual' | 'demo';
@@ -35,6 +39,10 @@ const ZoneSchema = new Schema<IZone>({
     type: String,
     enum: ['drip', 'sprinkler', 'flood', 'furrow'],
     default: 'drip'
+  },
+  location: {
+    latitude: { type: Number },
+    longitude: { type: Number }
   },
   sensorId: { type: String },
   isDemo: { type: Boolean, default: false },

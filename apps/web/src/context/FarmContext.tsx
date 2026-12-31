@@ -12,6 +12,10 @@ export interface Zone {
   areaHa: number;
   rootDepthM: number;
   irrigationType: 'drip' | 'sprinkler' | 'flood' | 'furrow';
+  location?: {
+    latitude: number;
+    longitude: number;
+  };
   sensorId?: string;
   isDemo: boolean;
 }

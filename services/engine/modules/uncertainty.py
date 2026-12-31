@@ -90,13 +90,17 @@ def compute_decision_and_abstention(
     p_eff_mm: float,
     mc_results: Dict[str, Any],
     requires_manual_verification: bool = False,
-    straddle_tolerance_mm: float = 6.0
+    straddle_tolerance_mm: float = 6.0,
+    incoming_rain_6h_mm: float = 0.0,
+    incoming_rain_prob_pct: float = 0.0,
+    rain_eta_minutes: int | None = None,
 ) -> Dict[str, Any]:
     """
-    Deterministic decision logic with explicit ABSTENTION capability.
-    Outputs exactly one of:
+    Deterministic decision logic with explicit ABSTENTION capability and
+    Hyperlocal Rainfall Radar Auto-Pause protection.
+    Outputs decision in:
     - IRRIGATE
-    - NO_IRRIGATION_NEEDED
+    - NO_IRRIGATION_NEEDED (including auto_paused_for_rain when incoming storm cancels watering)
     - INSUFFICIENT_DATA_VERIFY_MANUALLY
     """
     dr_net = dr_mm - p_eff_mm
@@ -109,7 +113,9 @@ def compute_decision_and_abstention(
             "decision": "INSUFFICIENT_DATA_VERIFY_MANUALLY",
             "abstention_reason": f"Data reliability score ({reliability_score:.2f}) is below safe threshold 0.65 or critical sensor data is missing.",
             "confidence_band": "LOW",
-            "dr_net_mm": round(dr_net, 2)
+            "dr_net_mm": round(dr_net, 2),
+            "auto_paused_for_rain": False,
+            "radar_pause_info": None,
         }
 
     # Condition 2: Uncertainty interval straddles the RAW threshold beyond tolerance
@@ -118,7 +124,46 @@ def compute_decision_and_abstention(
             "decision": "INSUFFICIENT_DATA_VERIFY_MANUALLY",
             "abstention_reason": f"Root-zone depletion interval [{mc_results['dr_interval_90']['lower']} - {mc_results['dr_interval_90']['upper']} mm] straddles refill boundary ({raw_mm} mm) with high variance (width {interval_width} mm > {straddle_tolerance_mm} mm tolerance).",
             "confidence_band": "MODERATE_UNCERTAIN",
-            "dr_net_mm": round(dr_net, 2)
+            "dr_net_mm": round(dr_net, 2),
+            "auto_paused_for_rain": False,
+            "radar_pause_info": None,
+        }
+
+    # Condition 3: Hyperlocal Rainfall Radar Auto-Pause check
+    # If soil needs water (dr_mm >= raw_mm), but radar detects measurable incoming rain within next 6h,
+    # dynamically pause irrigation to prevent over-watering and fertilizer/nitrate leaching
+    # (unless crop depletion has reached emergency terminal wilting >= 92% TAW and rain is tiny).
+    radar_storm_detected = incoming_rain_6h_mm >= 2.5 and incoming_rain_prob_pct >= 50.0
+    emergency_wilting = taw_mm > 0 and (dr_mm / taw_mm) >= 0.92 and incoming_rain_6h_mm < 8.0
+
+    if dr_mm >= raw_mm and radar_storm_detected and not emergency_wilting:
+        eta_str = f" in ~{rain_eta_minutes} min" if rain_eta_minutes is not None else " within 6 hours"
+        reason_en = (
+            f"Irrigation dynamically AUTO-PAUSED: Hyperlocal radar detects {incoming_rain_6h_mm:.1f} mm "
+            f"incoming rain ({incoming_rain_prob_pct:.0f}% probability){eta_str}. Pausing watering prevents "
+            f"over-saturation runoff and fertilizer leaching."
+        )
+        reason_hi = (
+            f"सिंचाई स्वचालित रूप से रोकी गई (Auto-Paused): स्थानीय रडार के अनुसार{eta_str} "
+            f"{incoming_rain_6h_mm:.1f} मिमी बारिश ({incoming_rain_prob_pct:.0f}% संभावना) आने वाली है। "
+            f"इससे अधिक पानी और खाद के बहने (leaching) से बचाव होगा।"
+        )
+        return {
+            "decision": "NO_IRRIGATION_NEEDED",
+            "abstention_reason": None,
+            "reason": reason_en,
+            "confidence_band": "HIGH" if incoming_rain_prob_pct >= 70.0 else "MODERATE",
+            "dr_net_mm": round(dr_net, 2),
+            "auto_paused_for_rain": True,
+            "radar_pause_info": {
+                "paused": True,
+                "incoming_rain_6h_mm": round(incoming_rain_6h_mm, 1),
+                "probability_pct": round(incoming_rain_prob_pct, 0),
+                "eta_minutes": rain_eta_minutes,
+                "leaching_risk_prevented": True,
+                "reason_en": reason_en,
+                "reason_hi": reason_hi,
+            },
         }
 
     # High-confidence deterministic recommendation
@@ -136,7 +181,15 @@ def compute_decision_and_abstention(
         "abstention_reason": None,
         "reason": reason,
         "confidence_band": confidence_band,
-        "dr_net_mm": round(dr_net, 2)
+        "dr_net_mm": round(dr_net, 2),
+        "auto_paused_for_rain": False,
+        "radar_pause_info": {
+            "paused": False,
+            "incoming_rain_6h_mm": round(incoming_rain_6h_mm, 1),
+            "probability_pct": round(incoming_rain_prob_pct, 0),
+            "eta_minutes": rain_eta_minutes,
+            "leaching_risk_prevented": False,
+        },
     }
 
 

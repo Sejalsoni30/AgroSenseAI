@@ -64,11 +64,15 @@ class EvaluationRequest(BaseModel):
     recent_moisture_history: Optional[List[float]] = None
     weather_forecast: Optional[Dict[str, Any]] = None
     latitude_deg: float = 25.0
+    longitude_deg: float = 77.2090
     root_depth_m: Optional[float] = None
     heartbeat_age_seconds: Optional[int] = None
     is_connected: bool = True
     ec_ds_m: Optional[float] = None
     probe_id: Optional[str] = None
+    incoming_rain_next_6h_mm: Optional[float] = None
+    incoming_rain_prob_pct: Optional[float] = None
+    rain_eta_minutes: Optional[int] = None
 
 
 class DisagreementRequest(BaseModel):
@@ -106,10 +110,18 @@ class IoTIngestRequest(BaseModel):
 
 class IoTFaultModeRequest(BaseModel):
     zone_id: str = "zone-default"
-    mode: str = Field(default="normal", description="normal | air_pocket | biofouling | disconnected")
+    mode: str = Field(default="normal", description="normal | air_pocket | biofouling | disconnected | wilting_stress")
     crop_name: Optional[str] = None
     growth_stage: Optional[str] = None
     soil_type: Optional[str] = None
+
+
+class IoTRadarOverrideRequest(BaseModel):
+    zone_id: str = "zone-default"
+    incoming_rain_next_6h_mm: Optional[float] = None
+    incoming_rain_prob_pct: Optional[float] = None
+    rain_eta_minutes: Optional[int] = None
+    clear: bool = False
 
 
 def run_full_pipeline(req_dict: Dict[str, Any]) -> Dict[str, Any]:
@@ -148,6 +160,27 @@ def run_full_pipeline(req_dict: Dict[str, Any]) -> Dict[str, Any]:
         ec_ds_m=req_dict.get("ec_ds_m"),
     )
 
+    # Extract Hyperlocal Rainfall Radar metrics (explicit args or weather_forecast.radar_summary)
+    weather_fc = req_dict.get("weather_forecast") or {}
+    radar_summary = weather_fc.get("radar_summary") or {}
+    incoming_rain_6h = req_dict.get("incoming_rain_next_6h_mm")
+    if incoming_rain_6h is None:
+        incoming_rain_6h = radar_summary.get("incoming_rain_next_6h_mm", 0.0)
+    incoming_rain_6h = float(incoming_rain_6h or 0.0)
+
+    incoming_prob = req_dict.get("incoming_rain_prob_pct")
+    if incoming_prob is None:
+        incoming_prob = radar_summary.get("max_precip_probability_6h_pct", 80.0 if incoming_rain_6h > 0 else 0.0)
+    incoming_prob = float(incoming_prob or 0.0)
+
+    rain_eta = req_dict.get("rain_eta_minutes")
+    if rain_eta is None:
+        rain_eta = radar_summary.get("eta_minutes")
+
+    effective_rain_mm = float(processed.get("rainfall", 0.0))
+    if incoming_rain_6h > effective_rain_mm and incoming_prob >= 50.0:
+        effective_rain_mm = incoming_rain_6h
+
     # Step 3: FAO-56 Agronomic Water Balance (Module G)
     soil_moist = processed.get("soil_moisture")
     # If moisture is completely missing, use nominal fallback for calculation bounds
@@ -158,7 +191,7 @@ def run_full_pipeline(req_dict: Dict[str, Any]) -> Dict[str, Any]:
         soil_type=soil_type,
         soil_moisture_vol=calc_moisture,
         et0_mm=et0_mm,
-        forecast_rain_mm=processed.get("rainfall", 0.0),
+        forecast_rain_mm=effective_rain_mm,
         root_depth_custom_m=req_dict.get("root_depth_m")
     )
 
@@ -171,10 +204,10 @@ def run_full_pipeline(req_dict: Dict[str, Any]) -> Dict[str, Any]:
         root_depth_m=water_balance["root_depth_m"],
         et0_mm=et0_mm,
         kc=water_balance["kc"],
-        forecast_rain_mm=processed.get("rainfall", 0.0)
+        forecast_rain_mm=effective_rain_mm
     )
 
-    # Step 5: Calibrated Abstention & Decision (Module A)
+    # Step 5: Calibrated Abstention & Hyperlocal Radar Auto-Pause (Module A)
     decision_info = compute_decision_and_abstention(
         reliability_score=reliability["reliability_score"],
         dr_mm=water_balance["dr_mm"],
@@ -182,10 +215,13 @@ def run_full_pipeline(req_dict: Dict[str, Any]) -> Dict[str, Any]:
         taw_mm=water_balance["taw_mm"],
         p_eff_mm=water_balance["p_eff_mm"],
         mc_results=mc_uncertainty,
-        requires_manual_verification=recovery_result["requires_manual_verification"]
+        requires_manual_verification=recovery_result["requires_manual_verification"],
+        incoming_rain_6h_mm=incoming_rain_6h,
+        incoming_rain_prob_pct=incoming_prob,
+        rain_eta_minutes=rain_eta,
     )
 
-    # Step 6: Farmer-Centric Explainability & Counterfactuals (Module E)
+    # Step 6: Farmer-Centric Explainability & Dynamic Wachter Counterfactuals (Module E)
     explanation = generate_counterfactuals_and_explanation(
         decision=decision_info["decision"],
         dr_mm=water_balance["dr_mm"],
@@ -193,12 +229,14 @@ def run_full_pipeline(req_dict: Dict[str, Any]) -> Dict[str, Any]:
         taw_mm=water_balance["taw_mm"],
         soil_moisture_vol=calc_moisture,
         theta_refill_threshold=water_balance["theta_refill_threshold"],
-        forecast_rain_mm=processed.get("rainfall", 0.0),
+        forecast_rain_mm=effective_rain_mm,
         p_eff_mm=water_balance["p_eff_mm"],
         etc_mm=water_balance["etc_mm"],
         reliability_score=reliability["reliability_score"],
         provenance=provenance,
-        abstention_reason=decision_info.get("abstention_reason")
+        abstention_reason=decision_info.get("abstention_reason"),
+        auto_paused_for_rain=bool(decision_info.get("auto_paused_for_rain", False)),
+        radar_pause_info=decision_info.get("radar_pause_info"),
     )
 
     # Step 7: Instant Bilingual Alert Trigger Evaluation (Module H)
@@ -226,6 +264,8 @@ def run_full_pipeline(req_dict: Dict[str, Any]) -> Dict[str, Any]:
         "decision": decision_info["decision"],
         "confidence_band": decision_info["confidence_band"],
         "abstention_reason": decision_info.get("abstention_reason"),
+        "auto_paused_for_rain": bool(decision_info.get("auto_paused_for_rain", False)),
+        "radar_pause_info": decision_info.get("radar_pause_info"),
         "reliability": reliability,
         "water_balance": water_balance,
         "uncertainty": mc_uncertainty,
@@ -325,6 +365,23 @@ async def set_iot_probe_fault(req: IoTFaultModeRequest):
     return {"status": "updated", "zone_id": req.zone_id, "mode": req.mode, "frame": frame}
 
 
+@app.post("/iot/radar")
+async def set_iot_radar_override(req: IoTRadarOverrideRequest):
+    """Applies or clears hyperlocal rainfall radar telemetry on a zone's live stream."""
+    telemetry_hub.get_or_create_probe(zone_id=req.zone_id)
+    telemetry_hub.set_radar_override(
+        zone_id=req.zone_id,
+        incoming_rain_next_6h_mm=req.incoming_rain_next_6h_mm,
+        incoming_rain_prob_pct=req.incoming_rain_prob_pct,
+        rain_eta_minutes=req.rain_eta_minutes,
+        clear=req.clear,
+    )
+    frame = telemetry_hub.step_probe_stream(req.zone_id, evaluate_fn=run_full_pipeline)
+    if frame:
+        await telemetry_hub.broadcast(req.zone_id, frame)
+    return {"status": "updated", "zone_id": req.zone_id, "frame": frame}
+
+
 @app.websocket("/ws/telemetry/{zone_id}")
 async def telemetry_websocket(websocket: WebSocket, zone_id: str):
     """
@@ -367,6 +424,17 @@ async def telemetry_websocket(websocket: WebSocket, zone_id: str):
                     payload["zone_id"] = zone_id
                     frame = telemetry_hub.ingest_packet(payload, evaluate_fn=run_full_pipeline, is_external=True)
                     await telemetry_hub.broadcast(zone_id, frame)
+                elif action == "radar_override":
+                    telemetry_hub.set_radar_override(
+                        zone_id=zone_id,
+                        incoming_rain_next_6h_mm=data.get("incoming_rain_next_6h_mm"),
+                        incoming_rain_prob_pct=data.get("incoming_rain_prob_pct"),
+                        rain_eta_minutes=data.get("rain_eta_minutes"),
+                        clear=bool(data.get("clear", False)),
+                    )
+                    frame = telemetry_hub.step_probe_stream(zone_id, evaluate_fn=run_full_pipeline)
+                    if frame:
+                        await telemetry_hub.broadcast(zone_id, frame)
                 elif action == "toggle_stream":
                     stream_enabled = bool(data.get("enabled", True))
         except WebSocketDisconnect:

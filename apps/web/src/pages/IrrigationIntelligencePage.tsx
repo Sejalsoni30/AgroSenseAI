@@ -4,6 +4,8 @@ import {
   ResponsiveContainer,
   AreaChart,
   Area,
+  BarChart,
+  Bar,
   XAxis,
   YAxis,
   CartesianGrid,
@@ -32,7 +34,9 @@ import {
   BookmarkCheck,
   Wind,
   FlaskConical,
-  BellRing
+  BellRing,
+  CloudRain,
+  MapPin
 } from 'lucide-react';
 import { useFarm } from '../context/FarmContext';
 import { useAlerts } from '../context/AlertContext';
@@ -62,10 +66,11 @@ export const IrrigationIntelligencePage: React.FC = () => {
   const [csvText, setCsvText] = useState<string>('');
   const [csvStatus, setCsvStatus] = useState<string | null>(null);
 
-  // Weather state from Open-Meteo
+  // Weather & Hyperlocal Radar state from Open-Meteo + RainViewer
   const [weatherData, setWeatherData] = useState<any | null>(null);
   const [weatherLoading, setWeatherLoading] = useState<boolean>(false);
   const [weatherError, setWeatherError] = useState<string | null>(null);
+  const [radarStormSimulated, setRadarStormSimulated] = useState<boolean>(false);
 
   // Decision Evaluation State
   const [evaluationResult, setEvaluationResult] = useState<any | null>(null);
@@ -84,12 +89,13 @@ export const IrrigationIntelligencePage: React.FC = () => {
     faultMode,
     toggleStream,
     injectFault,
+    applyRadarOverride,
   } = useProbeTelemetryStream({
     zoneId: activeZone?._id,
     cropName: activeZone?.cropName || 'wheat',
     growthStage: activeZone?.growthStage || 'development',
     soilType: activeZone?.soilType || 'loam',
-    latitudeDeg: activeFarm?.location?.latitude || 28.6139,
+    latitudeDeg: activeZone?.location?.latitude ?? activeFarm?.location?.latitude ?? 28.6139,
     rootDepthM: activeZone?.rootDepthM || 1.0,
     probeId: activeZone?.sensorId,
     autoConnect: Boolean(activeZone?._id),
@@ -111,23 +117,33 @@ export const IrrigationIntelligencePage: React.FC = () => {
     }
   }, [latestFrame, inputTab, autoEvalLive, activeZone, activeFarm, notifyFromEngineAlerts]);
 
-  // Auto-fetch weather when active farm changes
+  // Auto-fetch hyperlocal weather & radar when active farm or zone changes
   useEffect(() => {
     if (activeFarm) {
       fetchWeather();
     }
-  }, [activeFarm]);
+  }, [activeFarm, activeZone]);
 
   const fetchWeather = async () => {
     if (!activeFarm) return;
     setWeatherLoading(true);
     setWeatherError(null);
     try {
-      const lat = activeFarm.location?.latitude || 28.6139;
-      const lon = activeFarm.location?.longitude || 77.2090;
+      const lat = activeZone?.location?.latitude ?? activeFarm.location?.latitude ?? 28.6139;
+      const lon = activeZone?.location?.longitude ?? activeFarm.location?.longitude ?? 77.2090;
       const res = await axios.get(`/api/weather/forecast?lat=${lat}&lon=${lon}`);
       setWeatherData(res.data);
-      // Auto-populate inputs if blank or requested
+
+      // Forward hyperlocal GPS radar metrics to live WebSocket stream (unless simulated storm active)
+      if (!radarStormSimulated && res.data?.radar_summary) {
+        applyRadarOverride({
+          incomingRain6hMm: res.data.radar_summary.incoming_rain_next_6h_mm,
+          probPct: res.data.radar_summary.max_precip_probability_6h_pct,
+          etaMinutes: res.data.radar_summary.eta_minutes,
+        });
+      }
+
+      // Auto-populate inputs if blank
       if (res.data) {
         if (!temperature || temperature === '') setTemperature(res.data.temperature.toFixed(1));
         if (!humidity || humidity === '') setHumidity(res.data.humidity.toFixed(0));
@@ -138,6 +154,26 @@ export const IrrigationIntelligencePage: React.FC = () => {
       setWeatherError('Failed to fetch live Open-Meteo telemetry. Fallback agronomic values active.');
     } finally {
       setWeatherLoading(false);
+    }
+  };
+
+  const handleToggleSimulatedStorm = () => {
+    const nextSim = !radarStormSimulated;
+    setRadarStormSimulated(nextSim);
+    if (nextSim) {
+      applyRadarOverride({
+        incomingRain6hMm: 11.4,
+        probPct: 86,
+        etaMinutes: 40,
+      });
+    } else if (weatherData?.radar_summary) {
+      applyRadarOverride({
+        incomingRain6hMm: weatherData.radar_summary.incoming_rain_next_6h_mm,
+        probPct: weatherData.radar_summary.max_precip_probability_6h_pct,
+        etaMinutes: weatherData.radar_summary.eta_minutes,
+      });
+    } else {
+      applyRadarOverride({ clear: true });
     }
   };
 
@@ -199,6 +235,15 @@ export const IrrigationIntelligencePage: React.FC = () => {
         isConnected: usingLive ? latestFrame.telemetry.is_connected : true,
         ecDsM: usingLive ? latestFrame.telemetry.ec_ds_m ?? undefined : undefined,
         probeId: usingLive ? latestFrame.probe_id : activeZone.sensorId,
+        incomingRainNext6hMm: radarStormSimulated
+          ? 11.4
+          : weatherData?.radar_summary?.incoming_rain_next_6h_mm ?? 0,
+        incomingRainProbPct: radarStormSimulated
+          ? 86
+          : weatherData?.radar_summary?.max_precip_probability_6h_pct ?? 0,
+        rainEtaMinutes: radarStormSimulated
+          ? 40
+          : weatherData?.radar_summary?.eta_minutes ?? null,
       };
 
       const res = await axios.post('/api/decisions/evaluate', payload);
@@ -305,70 +350,161 @@ export const IrrigationIntelligencePage: React.FC = () => {
 
       {/* Top Split: Live Weather + Telemetry Input Gating */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Live Open-Meteo Weather Tile */}
+        {/* Hyperlocal Rainfall Radar & Auto-Pause Tile */}
         <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
               <div className="flex items-center space-x-2">
-                <CloudSun className="w-5 h-5 text-sky-600" />
-                <span className="font-bold text-sm text-slate-900">Open-Meteo Weather</span>
+                <CloudRain className="w-5 h-5 text-sky-600" />
+                <div>
+                  <span className="font-bold text-sm text-slate-900 block">Hyperlocal Rainfall Radar</span>
+                  <span className="text-[10px] text-slate-500 flex items-center space-x-1 font-mono">
+                    <MapPin className="w-2.5 h-2.5 text-forest-700" />
+                    <span>
+                      {(activeZone?.location?.latitude ?? activeFarm?.location?.latitude ?? 28.6139).toFixed(4)}°,{' '}
+                      {(activeZone?.location?.longitude ?? activeFarm?.location?.longitude ?? 77.209).toFixed(4)}°
+                    </span>
+                  </span>
+                </div>
               </div>
               <button
                 onClick={fetchWeather}
                 disabled={weatherLoading}
-                className="p-1 rounded text-slate-400 hover:text-slate-600 transition"
-                title="Refresh Live Weather"
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition cursor-pointer"
+                title="Refresh Hyperlocal GPS Radar"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${weatherLoading ? 'animate-spin text-forest-600' : ''}`} />
               </button>
             </div>
 
             {weatherData ? (
-              <div className="mt-4 space-y-2.5 text-xs text-slate-600">
-                <div className="flex items-center justify-between">
-                  <span className="text-slate-500">Telemetry Status:</span>
-                  <span className={`font-bold px-2 py-0.5 rounded text-[10px] ${weatherData.is_stale ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-800'}`}>
-                    {weatherData.is_stale ? 'STALE (> 3h old)' : 'FRESH SYNC'}
-                  </span>
+              <div className="mt-3.5 space-y-3 text-xs text-slate-600">
+                {/* Auto-Pause Radar Status Pill */}
+                <div
+                  className={`p-2.5 rounded-xl border text-xs ${
+                    radarStormSimulated || weatherData.radar_summary?.rain_detected
+                      ? 'bg-sky-50 border-sky-300 text-sky-950'
+                      : 'bg-slate-50 border-slate-200 text-slate-700'
+                  }`}
+                >
+                  <div className="flex items-center justify-between font-bold">
+                    <span className="flex items-center space-x-1.5">
+                      <CloudSun className="w-3.5 h-3.5 text-sky-600" />
+                      <span>
+                        {radarStormSimulated
+                          ? 'SIMULATED RADAR STORM'
+                          : weatherData.radar_summary?.rain_detected
+                          ? 'INCOMING RAIN DETECTED'
+                          : 'CLEAR RADAR WINDOW'}
+                      </span>
+                    </span>
+                    <span
+                      className={`px-1.5 py-0.5 rounded text-[10px] ${
+                        radarStormSimulated || weatherData.radar_summary?.rain_detected
+                          ? 'bg-sky-600 text-white'
+                          : 'bg-emerald-100 text-emerald-800'
+                      }`}
+                    >
+                      {radarStormSimulated || weatherData.radar_summary?.rain_detected
+                        ? 'AUTO-PAUSE READY'
+                        : 'DRY 6H'}
+                    </span>
+                  </div>
+                  <div className="mt-1.5 flex items-center justify-between text-[11px]">
+                    <span>Next 6h Rain:</span>
+                    <strong className="text-slate-900">
+                      {radarStormSimulated ? '11.4' : weatherData.radar_summary?.incoming_rain_next_6h_mm ?? 0} mm (
+                      {radarStormSimulated ? '86' : weatherData.radar_summary?.max_precip_probability_6h_pct ?? 0}%)
+                    </strong>
+                  </div>
+                  {(radarStormSimulated || weatherData.radar_summary?.eta_minutes) && (
+                    <div className="mt-0.5 flex items-center justify-between text-[11px] text-sky-800 font-semibold">
+                      <span>Storm Cell Arrival:</span>
+                      <span>~{radarStormSimulated ? 40 : weatherData.radar_summary?.eta_minutes} min</span>
+                    </div>
+                  )}
                 </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-slate-500">Current Ambient Temp:</span>
-                  <span className="font-bold text-slate-900">{weatherData.temperature}°C</span>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-slate-500">Relative Humidity:</span>
-                  <span className="font-bold text-slate-900">{weatherData.humidity}%</span>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-slate-500">Forecast Rain (24h):</span>
-                  <span className="font-bold text-slate-900">{weatherData.daily_precip_forecast_mm} mm</span>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-slate-500">Reference ET0 (FAO):</span>
-                  <span className="font-bold text-forest-800">{weatherData.daily_et0_openmeteo_mm} mm/day</span>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-slate-500">Wind Velocity (2m):</span>
-                  <span className="font-bold text-slate-900">{weatherData.wind_speed.toFixed(1)} m/s</span>
+
+                {/* Next 8h Hyperlocal Precipitation Bar Chart */}
+                {Array.isArray(weatherData.hourly_radar) && weatherData.hourly_radar.length > 0 && (
+                  <div className="p-2.5 bg-slate-50 rounded-xl border border-slate-200">
+                    <div className="flex items-center justify-between text-[10px] font-bold text-slate-500 uppercase mb-1">
+                      <span>Next 8h Radar Precip (mm)</span>
+                      <span>ET0: {weatherData.daily_et0_openmeteo_mm} mm/d</span>
+                    </div>
+                    <div className="h-24 w-full">
+                      <ResponsiveContainer width="100%" height="100%">
+                        <BarChart
+                          data={
+                            radarStormSimulated
+                              ? weatherData.hourly_radar.slice(0, 8).map((h: any, idx: number) => ({
+                                  ...h,
+                                  precipMm: idx === 1 ? 5.2 : idx === 2 ? 4.4 : idx === 3 ? 1.8 : 0.0,
+                                }))
+                              : weatherData.hourly_radar.slice(0, 8)
+                          }
+                        >
+                          <XAxis dataKey="hourLabel" tick={{ fontSize: 9, fill: '#64748b' }} />
+                          <YAxis tick={{ fontSize: 9, fill: '#64748b' }} width={24} />
+                          <Tooltip
+                            contentStyle={{ fontSize: '10px', borderRadius: '8px' }}
+                            formatter={(val: any) => [`${val} mm`, 'Radar Rain']}
+                          />
+                          <Bar dataKey="precipMm" fill="#0284c7" radius={[3, 3, 0, 0]} />
+                        </BarChart>
+                      </ResponsiveContainer>
+                    </div>
+                  </div>
+                )}
+
+                <div className="space-y-1.5 text-[11px]">
+                  <div className="flex items-center justify-between">
+                    <span className="text-slate-500">Ambient / RH:</span>
+                    <span className="font-bold text-slate-900">
+                      {weatherData.temperature}°C • {weatherData.humidity}%
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-slate-500">Wind (2m) / 24h Rain:</span>
+                    <span className="font-bold text-slate-900">
+                      {weatherData.wind_speed.toFixed(1)} m/s • {weatherData.daily_precip_forecast_mm} mm
+                    </span>
+                  </div>
                 </div>
               </div>
             ) : (
               <div className="py-8 text-center text-xs text-slate-400">
-                {weatherLoading ? 'Syncing microclimate telemetry...' : 'Weather data not loaded.'}
+                {weatherLoading ? 'Syncing zone GPS radar...' : 'Weather data not loaded.'}
               </div>
             )}
           </div>
 
-          <div className="mt-4 pt-3 border-t border-slate-100">
+          <div className="mt-4 pt-3 border-t border-slate-100 space-y-2">
+            <button
+              type="button"
+              onClick={handleToggleSimulatedStorm}
+              className={`w-full py-2 font-bold rounded-lg text-xs transition border flex items-center justify-center space-x-1.5 cursor-pointer ${
+                radarStormSimulated
+                  ? 'bg-sky-600 text-white border-sky-700 hover:bg-sky-700 shadow-xs'
+                  : 'bg-sky-50 hover:bg-sky-100 text-sky-900 border-sky-200'
+              }`}
+            >
+              <CloudRain className="w-3.5 h-3.5" />
+              <span>
+                {radarStormSimulated
+                  ? 'Clear Simulated Storm (Use Live Radar)'
+                  : 'Test Storm Cell (11.4mm Auto-Pause)'}
+              </span>
+            </button>
             <button
               onClick={handleApplyWeatherToInputs}
               disabled={!weatherData}
-              className="w-full py-1.5 bg-sky-50 hover:bg-sky-100 text-sky-800 font-semibold rounded-lg text-xs transition border border-sky-200"
+              className="w-full py-1.5 bg-slate-50 hover:bg-slate-100 text-slate-700 font-semibold rounded-lg text-[11px] transition border border-slate-200 cursor-pointer"
             >
-              Sync Weather to Decision Inputs
+              Sync Weather to Manual Inputs
             </button>
-            <span className="block text-[10px] text-slate-400 text-center mt-1.5">
-              Open-Meteo CC-BY 4.0 License • Attribution Verified
+            <span className="block text-[10px] text-slate-400 text-center">
+              {weatherData?.radar_summary?.radar_provider || 'Open-Meteo Nowcast + RainViewer'} • CC-BY 4.0
             </span>
           </div>
         </div>
@@ -904,6 +1040,8 @@ export const IrrigationIntelligencePage: React.FC = () => {
             decision={evaluationResult.decision}
             confidenceBand={evaluationResult.confidence_band}
             reliabilityScore={evaluationResult.reliability.reliability_score}
+            autoPausedForRain={Boolean(evaluationResult.auto_paused_for_rain)}
+            radarPauseInfo={evaluationResult.radar_pause_info}
             size="lg"
           />
 

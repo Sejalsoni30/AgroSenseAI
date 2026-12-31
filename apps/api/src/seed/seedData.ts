@@ -68,6 +68,7 @@ export async function seedDatabase() {
     areaHa: 4.5,
     rootDepthM: 1.1,
     irrigationType: 'drip',
+    location: { latitude: 28.6368, longitude: 77.1554 },
     sensorId: 'SENSOR-DLH-01',
     isDemo: true,
     source: 'demo'
@@ -82,6 +83,7 @@ export async function seedDatabase() {
     areaHa: 3.0,
     rootDepthM: 0.8,
     irrigationType: 'drip',
+    location: { latitude: 28.6349, longitude: 77.1582 },
     sensorId: 'SENSOR-DLH-02',
     isDemo: true,
     source: 'demo'
@@ -96,6 +98,7 @@ export async function seedDatabase() {
     areaHa: 8.0,
     rootDepthM: 1.2,
     irrigationType: 'sprinkler',
+    location: { latitude: 30.9012, longitude: 75.8574 },
     sensorId: 'SENSOR-PB-01',
     isDemo: true,
     source: 'demo'

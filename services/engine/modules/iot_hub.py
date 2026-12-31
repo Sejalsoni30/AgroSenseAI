@@ -66,6 +66,7 @@ class TelemetryHub:
                 "rssi_dbm": -67,
                 "battery_pct": 94,
                 "stream_source": "simulated",
+                "radar_override": None,
             }
         else:
             probe = self.probes[zone_id]
@@ -82,6 +83,25 @@ class TelemetryHub:
             if probe_id:
                 probe["probe_id"] = probe_id
         return self.probes[zone_id]
+
+    def set_radar_override(
+        self,
+        zone_id: str,
+        incoming_rain_next_6h_mm: Optional[float] = None,
+        incoming_rain_prob_pct: Optional[float] = None,
+        rain_eta_minutes: Optional[int] = None,
+        clear: bool = False,
+    ) -> Dict[str, Any]:
+        probe = self.get_or_create_probe(zone_id)
+        if clear or incoming_rain_next_6h_mm is None:
+            probe["radar_override"] = None
+        else:
+            probe["radar_override"] = {
+                "incoming_rain_next_6h_mm": float(incoming_rain_next_6h_mm),
+                "incoming_rain_prob_pct": float(incoming_rain_prob_pct if incoming_rain_prob_pct is not None else 85.0),
+                "rain_eta_minutes": int(rain_eta_minutes if rain_eta_minutes is not None else 45),
+            }
+        return probe
 
     def set_fault_mode(self, zone_id: str, mode: str) -> Dict[str, Any]:
         probe = self.get_or_create_probe(zone_id)
@@ -210,6 +230,17 @@ class TelemetryHub:
 
         timestamp_iso = packet.get("timestamp") or datetime.now(timezone.utc).isoformat()
         recent_history = list(probe["recent_moisture_history"])
+        radar_ov = probe.get("radar_override") or {}
+
+        incoming_rain_6h = packet.get("incoming_rain_next_6h_mm")
+        if incoming_rain_6h is None:
+            incoming_rain_6h = radar_ov.get("incoming_rain_next_6h_mm")
+        incoming_prob = packet.get("incoming_rain_prob_pct")
+        if incoming_prob is None:
+            incoming_prob = radar_ov.get("incoming_rain_prob_pct")
+        rain_eta = packet.get("rain_eta_minutes")
+        if rain_eta is None:
+            rain_eta = radar_ov.get("rain_eta_minutes")
 
         eval_payload = {
             "zone_id": zone_id,
@@ -234,6 +265,9 @@ class TelemetryHub:
             "heartbeat_age_seconds": int(heartbeat_age_s),
             "is_connected": is_connected,
             "ec_ds_m": ec_ds_m,
+            "incoming_rain_next_6h_mm": incoming_rain_6h,
+            "incoming_rain_prob_pct": incoming_prob,
+            "rain_eta_minutes": rain_eta,
         }
 
         evaluation = evaluate_fn(eval_payload)

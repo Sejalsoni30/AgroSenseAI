@@ -194,6 +194,24 @@ export function useProbeTelemetryStream(options: UseProbeTelemetryOptions) {
     [sendAction]
   );
 
+  const applyRadarOverride = useCallback(
+    (opts: {
+      incomingRain6hMm?: number;
+      probPct?: number;
+      etaMinutes?: number | null;
+      clear?: boolean;
+    }) => {
+      sendAction({
+        action: 'radar_override',
+        incoming_rain_next_6h_mm: opts.incomingRain6hMm,
+        incoming_rain_prob_pct: opts.probPct,
+        rain_eta_minutes: opts.etaMinutes,
+        clear: Boolean(opts.clear),
+      });
+    },
+    [sendAction]
+  );
+
   return {
     wsStatus,
     isStreaming,
@@ -203,5 +221,6 @@ export function useProbeTelemetryStream(options: UseProbeTelemetryOptions) {
     toggleStream,
     injectFault,
     pushManualPacket,
+    applyRadarOverride,
   };
 }
