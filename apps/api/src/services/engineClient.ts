@@ -34,6 +34,12 @@ export interface EngineEvaluatePayload {
   incoming_rain_next_6h_mm?: number;
   incoming_rain_prob_pct?: number;
   rain_eta_minutes?: number | null;
+  sensor_disagreement_status?: string;
+  disagreement_spread_awc_pct?: number;
+  zone_area_ha?: number;
+  irrigation_type?: string;
+  automation_enabled?: boolean;
+  manual_hold_lock?: boolean;
 }
 
 export async function callEngineEvaluate(payload: EngineEvaluatePayload) {

@@ -16,6 +16,7 @@ import whatifRoutes from './routes/whatif.routes';
 import contactRoutes from './routes/contact.routes';
 import iotRoutes from './routes/iot.routes';
 import alertRoutes from './routes/alert.routes';
+import actuatorRoutes from './routes/actuator.routes';
 import { seedDatabase } from './seed/seedData';
 import { Farm } from './models/Farm';
 
@@ -65,6 +66,7 @@ app.use('/api/whatif', whatifRoutes);
 app.use('/api/contact', contactRoutes);
 app.use('/api/iot', iotRoutes);
 app.use('/api/alerts', alertRoutes);
+app.use('/api/actuator', actuatorRoutes);
 
 // Centralized error handling
 app.use(errorHandler);

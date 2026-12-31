@@ -145,12 +145,25 @@ export const DashboardPage: React.FC = () => {
       {/* Live Probe Telemetry Strip */}
       {latestFrame && (
         <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-center space-x-3 text-xs">
+          <div className="flex flex-wrap items-center gap-3 text-xs">
             <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
               wsStatus === 'connected' ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-600'
             }`}>
               {wsStatus === 'connected' ? 'LIVE STREAM' : 'SYNCING'}
             </span>
+            {latestFrame.hardware_control && (
+              <span
+                className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${
+                  latestFrame.hardware_control.valve_state === 'OPEN'
+                    ? 'bg-emerald-600 text-white border-emerald-700'
+                    : latestFrame.hardware_control.manual_check_required
+                    ? 'bg-rose-100 text-rose-900 border-rose-300'
+                    : 'bg-slate-100 text-slate-700 border-slate-300'
+                }`}
+              >
+                VALVE: {latestFrame.hardware_control.valve_state} • PUMP: {latestFrame.hardware_control.pump_state}
+              </span>
+            )}
             <span className="text-slate-600">
               Probe <strong className="font-mono text-slate-900">{latestFrame.probe_id}</strong> •{' '}
               Moisture:{' '}

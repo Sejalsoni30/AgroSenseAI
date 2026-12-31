@@ -21,6 +21,7 @@ from .modules.explainability import generate_counterfactuals_and_explanation
 from .modules.whatif import simulate_scenario
 from .modules.iot_hub import telemetry_hub, start_optional_mqtt_subscriber
 from .modules.alerting import evaluate_alert_triggers
+from .modules.actuator import evaluate_valve_and_pump_gate
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
@@ -73,6 +74,12 @@ class EvaluationRequest(BaseModel):
     incoming_rain_next_6h_mm: Optional[float] = None
     incoming_rain_prob_pct: Optional[float] = None
     rain_eta_minutes: Optional[int] = None
+    sensor_disagreement_status: Optional[str] = None
+    disagreement_spread_awc_pct: Optional[float] = None
+    zone_area_ha: float = 2.5
+    irrigation_type: str = "drip"
+    automation_enabled: bool = True
+    manual_hold_lock: bool = False
 
 
 class DisagreementRequest(BaseModel):
@@ -122,6 +129,15 @@ class IoTRadarOverrideRequest(BaseModel):
     incoming_rain_prob_pct: Optional[float] = None
     rain_eta_minutes: Optional[int] = None
     clear: bool = False
+
+
+class IoTActuatorControlRequest(BaseModel):
+    zone_id: str = "zone-default"
+    automation_enabled: Optional[bool] = None
+    manual_hold_lock: Optional[bool] = None
+    area_ha: Optional[float] = None
+    irrigation_type: Optional[str] = None
+    sensor_disagreement_status: Optional[str] = None
 
 
 def run_full_pipeline(req_dict: Dict[str, Any]) -> Dict[str, Any]:
@@ -256,6 +272,25 @@ def run_full_pipeline(req_dict: Dict[str, Any]) -> Dict[str, Any]:
         timestamp_iso=req_dict.get("timestamp"),
     )
 
+    # Step 8: Confidence-Gated Pump & Valve Hardware Control (Module I)
+    hardware_control = evaluate_valve_and_pump_gate(
+        decision=decision_info["decision"],
+        confidence_band=decision_info["confidence_band"],
+        reliability_score=reliability["reliability_score"],
+        probe_health=reliability.get("probe_health"),
+        is_connected=bool(req_dict.get("is_connected", True)),
+        auto_paused_for_rain=bool(decision_info.get("auto_paused_for_rain", False)),
+        sensor_disagreement_status=req_dict.get("sensor_disagreement_status"),
+        disagreement_spread_awc_pct=req_dict.get("disagreement_spread_awc_pct"),
+        net_irrigation_req_mm=water_balance["net_irrigation_req_mm"],
+        area_ha=float(req_dict.get("zone_area_ha") or 2.5),
+        irrigation_type=str(req_dict.get("irrigation_type") or "drip"),
+        automation_enabled=bool(req_dict.get("automation_enabled", True)),
+        manual_hold_lock=bool(req_dict.get("manual_hold_lock", False)),
+        zone_id=req_dict.get("zone_id") or "zone-default",
+        probe_id=req_dict.get("probe_id"),
+    )
+
     elapsed_ms = round((time.time() - start_time) * 1000.0, 2)
 
     return {
@@ -266,6 +301,7 @@ def run_full_pipeline(req_dict: Dict[str, Any]) -> Dict[str, Any]:
         "abstention_reason": decision_info.get("abstention_reason"),
         "auto_paused_for_rain": bool(decision_info.get("auto_paused_for_rain", False)),
         "radar_pause_info": decision_info.get("radar_pause_info"),
+        "hardware_control": hardware_control,
         "reliability": reliability,
         "water_balance": water_balance,
         "uncertainty": mc_uncertainty,
@@ -382,6 +418,23 @@ async def set_iot_radar_override(req: IoTRadarOverrideRequest):
     return {"status": "updated", "zone_id": req.zone_id, "frame": frame}
 
 
+@app.post("/iot/actuator")
+async def set_iot_actuator_control(req: IoTActuatorControlRequest):
+    """Updates confidence-gated automation settings or manual hold lock on a zone."""
+    telemetry_hub.set_actuator_settings(
+        zone_id=req.zone_id,
+        automation_enabled=req.automation_enabled,
+        manual_hold_lock=req.manual_hold_lock,
+        area_ha=req.area_ha,
+        irrigation_type=req.irrigation_type,
+        sensor_disagreement_status=req.sensor_disagreement_status,
+    )
+    frame = telemetry_hub.step_probe_stream(req.zone_id, evaluate_fn=run_full_pipeline)
+    if frame:
+        await telemetry_hub.broadcast(req.zone_id, frame)
+    return {"status": "updated", "zone_id": req.zone_id, "frame": frame}
+
+
 @app.websocket("/ws/telemetry/{zone_id}")
 async def telemetry_websocket(websocket: WebSocket, zone_id: str):
     """
@@ -411,8 +464,28 @@ async def telemetry_websocket(websocket: WebSocket, zone_id: str):
                         root_depth_m=float(data.get("root_depth_m") or 1.0),
                         probe_id=data.get("probe_id"),
                     )
+                    if any(k in data for k in ("area_ha", "irrigation_type", "automation_enabled", "manual_hold_lock")):
+                        telemetry_hub.set_actuator_settings(
+                            zone_id=zone_id,
+                            area_ha=data.get("area_ha"),
+                            irrigation_type=data.get("irrigation_type"),
+                            automation_enabled=data.get("automation_enabled"),
+                            manual_hold_lock=data.get("manual_hold_lock"),
+                        )
                     if "interval_ms" in data:
                         interval_seconds = max(0.8, min(10.0, float(data["interval_ms"]) / 1000.0))
+                elif action == "actuator_settings":
+                    telemetry_hub.set_actuator_settings(
+                        zone_id=zone_id,
+                        automation_enabled=data.get("automation_enabled"),
+                        manual_hold_lock=data.get("manual_hold_lock"),
+                        area_ha=data.get("area_ha"),
+                        irrigation_type=data.get("irrigation_type"),
+                        sensor_disagreement_status=data.get("sensor_disagreement_status"),
+                    )
+                    frame = telemetry_hub.step_probe_stream(zone_id, evaluate_fn=run_full_pipeline)
+                    if frame:
+                        await telemetry_hub.broadcast(zone_id, frame)
                 elif action == "inject_fault":
                     mode = data.get("mode", "normal")
                     telemetry_hub.set_fault_mode(zone_id, mode)

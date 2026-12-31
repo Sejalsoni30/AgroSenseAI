@@ -67,6 +67,12 @@ class TelemetryHub:
                 "battery_pct": 94,
                 "stream_source": "simulated",
                 "radar_override": None,
+                "area_ha": 2.5,
+                "irrigation_type": "drip",
+                "automation_enabled": True,
+                "manual_hold_lock": False,
+                "sensor_disagreement_status": "likely_real_variability",
+                "disagreement_spread_awc_pct": 8.5,
             }
         else:
             probe = self.probes[zone_id]
@@ -103,9 +109,38 @@ class TelemetryHub:
             }
         return probe
 
+    def set_actuator_settings(
+        self,
+        zone_id: str,
+        automation_enabled: Optional[bool] = None,
+        manual_hold_lock: Optional[bool] = None,
+        area_ha: Optional[float] = None,
+        irrigation_type: Optional[str] = None,
+        sensor_disagreement_status: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        probe = self.get_or_create_probe(zone_id)
+        if automation_enabled is not None:
+            probe["automation_enabled"] = bool(automation_enabled)
+        if manual_hold_lock is not None:
+            probe["manual_hold_lock"] = bool(manual_hold_lock)
+        if area_ha is not None:
+            probe["area_ha"] = float(area_ha)
+        if irrigation_type is not None:
+            probe["irrigation_type"] = str(irrigation_type)
+        if sensor_disagreement_status is not None:
+            probe["sensor_disagreement_status"] = str(sensor_disagreement_status)
+        return probe
+
     def set_fault_mode(self, zone_id: str, mode: str) -> Dict[str, Any]:
         probe = self.get_or_create_probe(zone_id)
-        allowed = {"normal", "air_pocket", "biofouling", "disconnected", "wilting_stress"}
+        allowed = {
+            "normal",
+            "air_pocket",
+            "biofouling",
+            "disconnected",
+            "wilting_stress",
+            "disagreement_spike",
+        }
         clean_mode = mode if mode in allowed else "normal"
         probe["fault_mode"] = clean_mode
 
@@ -113,15 +148,24 @@ class TelemetryHub:
         if clean_mode == "normal":
             probe["disconnected_since_epoch"] = None
             probe["last_seen_epoch"] = time.time()
+            probe["sensor_disagreement_status"] = "likely_real_variability"
+            probe["disagreement_spread_awc_pct"] = 8.5
             # Reset rolling history to plausible normal baseline so recovery is immediate
             base = round((soil["fc"] * 0.72 + soil["pwp"] * 0.28), 4)
             probe["base_moisture"] = base
             probe["recent_moisture_history"] = [
                 round(base + (i - 3) * 0.0025, 4) for i in range(6)
             ]
+        elif clean_mode == "disagreement_spike":
+            probe["disconnected_since_epoch"] = None
+            probe["last_seen_epoch"] = time.time()
+            probe["sensor_disagreement_status"] = "possible_sensor_fault"
+            probe["disagreement_spread_awc_pct"] = 48.2
         elif clean_mode == "wilting_stress":
             probe["disconnected_since_epoch"] = None
             probe["last_seen_epoch"] = time.time()
+            probe["sensor_disagreement_status"] = "likely_real_variability"
+            probe["disagreement_spread_awc_pct"] = 9.0
             stress_val = round(soil["pwp"] + 0.015, 4)
             probe["recent_moisture_history"] = [
                 round(stress_val + (5 - i) * 0.004, 4) for i in range(6)
@@ -268,6 +312,14 @@ class TelemetryHub:
             "incoming_rain_next_6h_mm": incoming_rain_6h,
             "incoming_rain_prob_pct": incoming_prob,
             "rain_eta_minutes": rain_eta,
+            "sensor_disagreement_status": packet.get("sensor_disagreement_status")
+            or probe.get("sensor_disagreement_status"),
+            "disagreement_spread_awc_pct": packet.get("disagreement_spread_awc_pct")
+            or probe.get("disagreement_spread_awc_pct"),
+            "zone_area_ha": float(packet.get("area_ha") or probe.get("area_ha", 2.5)),
+            "irrigation_type": packet.get("irrigation_type") or probe.get("irrigation_type", "drip"),
+            "automation_enabled": packet.get("automation_enabled", probe.get("automation_enabled", True)),
+            "manual_hold_lock": packet.get("manual_hold_lock", probe.get("manual_hold_lock", False)),
         }
 
         evaluation = evaluate_fn(eval_payload)
@@ -302,6 +354,7 @@ class TelemetryHub:
                 "is_connected": is_connected,
             },
             "probe_health": evaluation["reliability"]["probe_health"],
+            "hardware_control": evaluation.get("hardware_control"),
             "alerts": evaluation.get("alerts", []),
             "evaluation": evaluation,
         }
@@ -402,6 +455,25 @@ class TelemetryHub:
                 "is_connected": True,
                 "heartbeat_age_seconds": 0,
                 "rssi_dbm": -66,
+                "source": "simulated",
+            }
+        elif mode == "disagreement_spike":
+            # Neighboring zone probes diverge severely (>48% AWC spread) while root zone appears dry
+            dry_sm = round(soil["pwp"] + 0.018, 4)
+            probe["last_seen_epoch"] = time.time()
+            packet = {
+                "zone_id": zone_id,
+                "probe_id": probe["probe_id"],
+                "soil_moisture": dry_sm,
+                "temperature": round(32.5 + math.sin(tick * 0.25) * 0.4, 1),
+                "humidity": round(38.0 + math.cos(tick * 0.25) * 1.5, 1),
+                "rainfall": 0.0,
+                "ec_ds_m": 1.3,
+                "is_connected": True,
+                "heartbeat_age_seconds": 0,
+                "rssi_dbm": -68,
+                "sensor_disagreement_status": "possible_sensor_fault",
+                "disagreement_spread_awc_pct": 48.2,
                 "source": "simulated",
             }
         else:

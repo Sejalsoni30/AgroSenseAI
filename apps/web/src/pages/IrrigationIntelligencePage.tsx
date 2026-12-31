@@ -43,6 +43,7 @@ import { useAlerts } from '../context/AlertContext';
 import { ConfidenceBadge } from '../components/ConfidenceBadge';
 import { SourceBadge } from '../components/SourceBadge';
 import { ProbeHealthBadge } from '../components/ProbeHealthBadge';
+import { ValvePumpControlCard } from '../components/ValvePumpControlCard';
 import { useProbeTelemetryStream } from '../hooks/useProbeTelemetryStream';
 
 export const IrrigationIntelligencePage: React.FC = () => {
@@ -90,6 +91,7 @@ export const IrrigationIntelligencePage: React.FC = () => {
     toggleStream,
     injectFault,
     applyRadarOverride,
+    updateActuatorSettings,
   } = useProbeTelemetryStream({
     zoneId: activeZone?._id,
     cropName: activeZone?.cropName || 'wheat',
@@ -97,6 +99,8 @@ export const IrrigationIntelligencePage: React.FC = () => {
     soilType: activeZone?.soilType || 'loam',
     latitudeDeg: activeZone?.location?.latitude ?? activeFarm?.location?.latitude ?? 28.6139,
     rootDepthM: activeZone?.rootDepthM || 1.0,
+    areaHa: activeZone?.areaHa || 2.5,
+    irrigationType: activeZone?.irrigationType || 'drip',
     probeId: activeZone?.sensorId,
     autoConnect: Boolean(activeZone?._id),
   });
@@ -749,7 +753,7 @@ export const IrrigationIntelligencePage: React.FC = () => {
                     </button>
                   </div>
 
-                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
                     <button
                       type="button"
                       onClick={() => injectFault('normal')}
@@ -774,6 +778,19 @@ export const IrrigationIntelligencePage: React.FC = () => {
                     >
                       <Droplet className="w-3 h-3" />
                       <span>Wilting Stress</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => injectFault('disagreement_spike')}
+                      className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold border transition cursor-pointer flex items-center justify-center space-x-1 ${
+                        faultMode === 'disagreement_spike'
+                          ? 'bg-purple-600 text-white border-purple-700 shadow-xs'
+                          : 'bg-white text-slate-700 border-slate-300 hover:bg-purple-50'
+                      }`}
+                    >
+                      <AlertTriangle className="w-3 h-3" />
+                      <span>Disagreement</span>
                     </button>
 
                     <button
@@ -1043,6 +1060,15 @@ export const IrrigationIntelligencePage: React.FC = () => {
             autoPausedForRain={Boolean(evaluationResult.auto_paused_for_rain)}
             radarPauseInfo={evaluationResult.radar_pause_info}
             size="lg"
+          />
+
+          {/* Confidence-Gated Hardware Pump & Valve Control Layer */}
+          <ValvePumpControlCard
+            hardwareControl={evaluationResult.hardware_control || latestFrame?.hardware_control}
+            zoneId={activeZone?._id}
+            langView={langView}
+            onToggleAutomation={(enabled) => updateActuatorSettings({ automationEnabled: enabled })}
+            onToggleManualLock={(locked) => updateActuatorSettings({ manualHoldLock: locked })}
           />
 
           {/* 3-Column Diagnostic Summary */}

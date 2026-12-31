@@ -6,6 +6,7 @@ import { Farm } from '../models/Farm';
 import { Reading } from '../models/Reading';
 import { callEngineEvaluate } from '../services/engineClient';
 import { dispatchBilingualAlerts } from '../services/alertDispatcher';
+import { recordHardwareCommand } from './actuator.routes';
 import { authMiddleware, AuthRequest } from '../middleware/auth';
 
 const router = Router();
@@ -77,7 +78,10 @@ const RunDecisionSchema = z.object({
   probeId: z.string().optional(),
   incomingRainNext6hMm: z.number().optional(),
   incomingRainProbPct: z.number().optional(),
-  rainEtaMinutes: z.number().nullable().optional()
+  rainEtaMinutes: z.number().nullable().optional(),
+  sensorDisagreementStatus: z.string().optional(),
+  automationEnabled: z.boolean().optional(),
+  manualHoldLock: z.boolean().optional()
 });
 
 router.post('/evaluate', async (req: AuthRequest, res: Response, next: NextFunction) => {
@@ -130,7 +134,12 @@ router.post('/evaluate', async (req: AuthRequest, res: Response, next: NextFunct
       probe_id: data.probeId || zone.sensorId,
       incoming_rain_next_6h_mm: data.incomingRainNext6hMm,
       incoming_rain_prob_pct: data.incomingRainProbPct,
-      rain_eta_minutes: data.rainEtaMinutes
+      rain_eta_minutes: data.rainEtaMinutes,
+      sensor_disagreement_status: data.sensorDisagreementStatus,
+      zone_area_ha: zone.areaHa,
+      irrigation_type: zone.irrigationType,
+      automation_enabled: data.automationEnabled ?? true,
+      manual_hold_lock: data.manualHoldLock ?? false
     };
 
     // Execute Python Decision Engine
@@ -188,9 +197,22 @@ router.post('/evaluate', async (req: AuthRequest, res: Response, next: NextFunct
       });
     }
 
+    // Record hardware pump/valve actuation or fail-safe hold command
+    let hardwareLog: any = null;
+    if (engineResult.hardware_control) {
+      hardwareLog = await recordHardwareCommand({
+        userId: req.user?.id,
+        farmId: farm._id.toString(),
+        zoneId: zone._id.toString(),
+        zoneName: zone.name,
+        hardwareControl: engineResult.hardware_control,
+      });
+    }
+
     res.status(200).json({
       runId: runDoc._id,
       dispatchedAlerts,
+      hardwareLog,
       ...engineResult
     });
   } catch (err) {

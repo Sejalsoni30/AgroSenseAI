@@ -34,6 +34,7 @@ export interface LiveTelemetryFrame {
     is_connected: boolean;
   };
   probe_health: ProbeHealthData;
+  hardware_control?: any;
   alerts?: any[];
   evaluation: any;
 }
@@ -45,6 +46,8 @@ interface UseProbeTelemetryOptions {
   soilType?: string;
   latitudeDeg?: number;
   rootDepthM?: number;
+  areaHa?: number;
+  irrigationType?: string;
   probeId?: string;
   autoConnect?: boolean;
 }
@@ -57,6 +60,8 @@ export function useProbeTelemetryStream(options: UseProbeTelemetryOptions) {
     soilType = 'loam',
     latitudeDeg = 28.6139,
     rootDepthM = 1.0,
+    areaHa = 2.5,
+    irrigationType = 'drip',
     probeId,
     autoConnect = true,
   } = options;
@@ -105,6 +110,8 @@ export function useProbeTelemetryStream(options: UseProbeTelemetryOptions) {
             soil_type: soilType,
             latitude_deg: latitudeDeg,
             root_depth_m: rootDepthM,
+            area_ha: areaHa,
+            irrigation_type: irrigationType,
             probe_id: probeId,
             interval_ms: 2000,
           })
@@ -180,9 +187,20 @@ export function useProbeTelemetryStream(options: UseProbeTelemetryOptions) {
   }, [sendAction]);
 
   const injectFault = useCallback(
-    (mode: 'normal' | 'air_pocket' | 'biofouling' | 'disconnected' | 'wilting_stress') => {
+    (mode: 'normal' | 'air_pocket' | 'biofouling' | 'disconnected' | 'wilting_stress' | 'disagreement_spike') => {
       setFaultMode(mode);
       sendAction({ action: 'inject_fault', mode });
+    },
+    [sendAction]
+  );
+
+  const updateActuatorSettings = useCallback(
+    (opts: { automationEnabled?: boolean; manualHoldLock?: boolean }) => {
+      sendAction({
+        action: 'actuator_settings',
+        automation_enabled: opts.automationEnabled,
+        manual_hold_lock: opts.manualHoldLock,
+      });
     },
     [sendAction]
   );
@@ -222,5 +240,6 @@ export function useProbeTelemetryStream(options: UseProbeTelemetryOptions) {
     injectFault,
     pushManualPacket,
     applyRadarOverride,
+    updateActuatorSettings,
   };
 }
