@@ -313,6 +313,15 @@ def run_full_pipeline(req_dict: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+@app.get("/")
+def root():
+    return {
+        "status": "online",
+        "service": "AgroSenseAI Decision Engine",
+        "version": "1.0.0-fao56"
+    }
+
+
 @app.get("/health")
 def health():
     return {

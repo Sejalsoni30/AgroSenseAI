@@ -5,6 +5,7 @@ services:
     env: python
     region: oregon
     plan: free
+    healthCheckPath: /health
     buildCommand: pip install -r services/engine/requirements.txt
     startCommand: python -m uvicorn services.engine.main:app --host 0.0.0.0 --port $PORT
     envVars:
@@ -17,6 +18,7 @@ services:
     env: node
     region: oregon
     plan: free
+    healthCheckPath: /api/health
     buildCommand: cd apps/api && npm install && npm run build
     startCommand: cd apps/api && npm start
     envVars:

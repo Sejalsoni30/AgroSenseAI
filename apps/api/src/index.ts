@@ -46,7 +46,15 @@ const limiter = rateLimit({
 });
 app.use('/api/', limiter);
 
-// Root health check
+// Root & API health checks (Render probes "/" or "/api/health")
+app.get('/', (req, res) => {
+  res.json({
+    status: 'online',
+    service: 'AgroSenseAI API Gateway',
+    timestamp: new Date().toISOString()
+  });
+});
+
 app.get('/api/health', (req, res) => {
   res.json({
     status: 'online',
@@ -71,8 +79,12 @@ app.use('/api/actuator', actuatorRoutes);
 // Centralized error handling
 app.use(errorHandler);
 
-// Start server
+// Start HTTP server immediately so platform health checks pass while DB initializes
 async function startServer() {
+  app.listen(PORT, () => {
+    console.log(`[API Server] AgroSenseAI Backend listening on http://localhost:${PORT}`);
+  });
+
   await connectDB();
 
   // Auto-seed demo data if database is fresh/empty
@@ -81,10 +93,6 @@ async function startServer() {
     console.log('[API Server] Fresh database detected. Auto-seeding DEMO DATA...');
     await seedDatabase();
   }
-
-  app.listen(PORT, () => {
-    console.log(`[API Server] AgroSenseAI Backend listening on http://localhost:${PORT}`);
-  });
 }
 
 startServer().catch(err => {
