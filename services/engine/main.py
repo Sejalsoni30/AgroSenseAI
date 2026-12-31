@@ -3,10 +3,13 @@ AgroSenseAI Decision Engine Service (FastAPI)
 Deterministic FAO-56 Hydrology + Pre-Decision Reliability + Conformal Uncertainty
 """
 
-from fastapi import FastAPI, HTTPException
+from contextlib import asynccontextmanager
+from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from typing import Dict, Any, List, Optional
+import asyncio
+import json
 import time
 
 from .modules.fao56 import calculate_water_balance, SOIL_PROPERTIES
@@ -16,11 +19,19 @@ from .modules.recovery import recover_missing_data
 from .modules.uncertainty import monte_carlo_water_balance, compute_decision_and_abstention
 from .modules.explainability import generate_counterfactuals_and_explanation
 from .modules.whatif import simulate_scenario
+from .modules.iot_hub import telemetry_hub, start_optional_mqtt_subscriber
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    start_optional_mqtt_subscriber(run_full_pipeline)
+    yield
+
 
 app = FastAPI(
     title="AgroSenseAI Decision Engine",
     version="1.0.0",
-    description="Confidence-Aware & Explainable Irrigation Intelligence Platform Core Engine"
+    description="Confidence-Aware & Explainable Irrigation Intelligence Platform Core Engine",
+    lifespan=lifespan,
 )
 
 app.add_middleware(
@@ -53,6 +64,10 @@ class EvaluationRequest(BaseModel):
     weather_forecast: Optional[Dict[str, Any]] = None
     latitude_deg: float = 25.0
     root_depth_m: Optional[float] = None
+    heartbeat_age_seconds: Optional[int] = None
+    is_connected: bool = True
+    ec_ds_m: Optional[float] = None
+    probe_id: Optional[str] = None
 
 
 class DisagreementRequest(BaseModel):
@@ -62,6 +77,38 @@ class DisagreementRequest(BaseModel):
 class WhatIfRequest(BaseModel):
     baseline: EvaluationRequest
     modifications: Dict[str, Any]
+
+
+class IoTIngestRequest(BaseModel):
+    zone_id: str = "zone-default"
+    probe_id: Optional[str] = None
+    mqtt_topic: Optional[str] = None
+    crop_name: Optional[str] = "wheat"
+    growth_stage: Optional[str] = "development"
+    soil_type: Optional[str] = "loam"
+    soil_moisture: Optional[float] = None
+    temperature: Optional[float] = None
+    humidity: Optional[float] = None
+    rainfall: Optional[float] = 0.0
+    ec_ds_m: Optional[float] = 1.2
+    rssi_dbm: Optional[int] = -67
+    battery_pct: Optional[int] = 94
+    is_connected: bool = True
+    heartbeat_age_seconds: Optional[int] = 0
+    source: Optional[str] = "measured"
+    timestamp: Optional[str] = None
+    latitude_deg: Optional[float] = 28.6139
+    root_depth_m: Optional[float] = 1.0
+    weather_age_seconds: int = 0
+    weather_forecast: Optional[Dict[str, Any]] = None
+
+
+class IoTFaultModeRequest(BaseModel):
+    zone_id: str = "zone-default"
+    mode: str = Field(default="normal", description="normal | air_pocket | biofouling | disconnected")
+    crop_name: Optional[str] = None
+    growth_stage: Optional[str] = None
+    soil_type: Optional[str] = None
 
 
 def run_full_pipeline(req_dict: Dict[str, Any]) -> Dict[str, Any]:
@@ -94,7 +141,10 @@ def run_full_pipeline(req_dict: Dict[str, Any]) -> Dict[str, Any]:
         soil_type=soil_type,
         soil_sat=soil["sat"],
         soil_pwp=soil["pwp"],
-        et0_mm=et0_mm
+        et0_mm=et0_mm,
+        heartbeat_age_seconds=req_dict.get("heartbeat_age_seconds"),
+        is_connected=req_dict.get("is_connected", True),
+        ec_ds_m=req_dict.get("ec_ds_m"),
     )
 
     # Step 3: FAO-56 Agronomic Water Balance (Module G)
@@ -195,8 +245,12 @@ def evaluate_reliability_endpoint(req: EvaluationRequest):
         weather_age_seconds=req_dict.get("weather_age_seconds", 0),
         timestamp_iso=req_dict.get("timestamp"),
         recent_moisture_history=req_dict.get("recent_moisture_history"),
+        soil_type=req_dict.get("soil_type", "loam"),
         soil_sat=soil["sat"],
-        soil_pwp=soil["pwp"]
+        soil_pwp=soil["pwp"],
+        heartbeat_age_seconds=req_dict.get("heartbeat_age_seconds"),
+        is_connected=req_dict.get("is_connected", True),
+        ec_ds_m=req_dict.get("ec_ds_m"),
     )
 
 
@@ -213,4 +267,112 @@ def whatif_endpoint(req: WhatIfRequest):
         modifications=req.modifications,
         evaluate_fn=run_full_pipeline
     )
+
+
+@app.get("/iot/probes")
+def list_iot_probes():
+    return {"probes": telemetry_hub.list_probes()}
+
+
+@app.post("/iot/ingest")
+async def ingest_iot_telemetry(req: IoTIngestRequest):
+    """
+    MQTT / IoT Gateway ingestion endpoint.
+    Accepts real-time probe packets, runs Module B Probe Health + FAO-56 evaluation,
+    and broadcasts immediately to connected WebSocket clients.
+    """
+    frame = telemetry_hub.ingest_packet(
+        req.model_dump(),
+        evaluate_fn=run_full_pipeline,
+        is_external=True,
+    )
+    await telemetry_hub.broadcast(req.zone_id, frame)
+    return frame
+
+
+@app.post("/iot/fault")
+async def set_iot_probe_fault(req: IoTFaultModeRequest):
+    """Switches a zone probe stream fault mode and pushes an immediate frame."""
+    telemetry_hub.get_or_create_probe(
+        zone_id=req.zone_id,
+        crop_name=req.crop_name or "wheat",
+        growth_stage=req.growth_stage or "development",
+        soil_type=req.soil_type or "loam",
+    )
+    telemetry_hub.set_fault_mode(req.zone_id, req.mode)
+    frame = telemetry_hub.step_probe_stream(req.zone_id, evaluate_fn=run_full_pipeline)
+    if frame:
+        await telemetry_hub.broadcast(req.zone_id, frame)
+    return {"status": "updated", "zone_id": req.zone_id, "mode": req.mode, "frame": frame}
+
+
+@app.websocket("/ws/telemetry/{zone_id}")
+async def telemetry_websocket(websocket: WebSocket, zone_id: str):
+    """
+    Live bidirectional WebSocket telemetry stream for a zone's in-field probe.
+    Streams real-time soil moisture, temperature, humidity, Module B Probe Health,
+    and FAO-56 decision evaluations directly from FastAPI.
+    """
+    await telemetry_hub.connect(zone_id, websocket)
+    telemetry_hub.get_or_create_probe(zone_id=zone_id)
+    stream_enabled = True
+    interval_seconds = 2.0
+
+    async def receiver():
+        nonlocal stream_enabled, interval_seconds
+        try:
+            while True:
+                raw_msg = await websocket.receive_text()
+                data = json.loads(raw_msg)
+                action = data.get("action")
+                if action == "configure":
+                    telemetry_hub.get_or_create_probe(
+                        zone_id=zone_id,
+                        crop_name=data.get("crop_name") or "wheat",
+                        growth_stage=data.get("growth_stage") or "development",
+                        soil_type=data.get("soil_type") or "loam",
+                        latitude_deg=float(data.get("latitude_deg") or 28.6139),
+                        root_depth_m=float(data.get("root_depth_m") or 1.0),
+                        probe_id=data.get("probe_id"),
+                    )
+                    if "interval_ms" in data:
+                        interval_seconds = max(0.8, min(10.0, float(data["interval_ms"]) / 1000.0))
+                elif action == "inject_fault":
+                    mode = data.get("mode", "normal")
+                    telemetry_hub.set_fault_mode(zone_id, mode)
+                    frame = telemetry_hub.step_probe_stream(zone_id, evaluate_fn=run_full_pipeline)
+                    if frame:
+                        await telemetry_hub.broadcast(zone_id, frame)
+                elif action == "ingest":
+                    payload = dict(data.get("payload") or {})
+                    payload["zone_id"] = zone_id
+                    frame = telemetry_hub.ingest_packet(payload, evaluate_fn=run_full_pipeline, is_external=True)
+                    await telemetry_hub.broadcast(zone_id, frame)
+                elif action == "toggle_stream":
+                    stream_enabled = bool(data.get("enabled", True))
+        except WebSocketDisconnect:
+            pass
+        except Exception:
+            pass
+
+    recv_task = asyncio.create_task(receiver())
+    try:
+        # Send immediate initial frame upon connection
+        initial_frame = telemetry_hub.step_probe_stream(zone_id, evaluate_fn=run_full_pipeline)
+        if initial_frame:
+            await websocket.send_text(json.dumps(initial_frame))
+
+        while True:
+            await asyncio.sleep(interval_seconds)
+            if recv_task.done():
+                break
+            if stream_enabled:
+                frame = telemetry_hub.step_probe_stream(zone_id, evaluate_fn=run_full_pipeline)
+                if frame:
+                    await websocket.send_text(json.dumps(frame))
+    except WebSocketDisconnect:
+        pass
+    finally:
+        recv_task.cancel()
+        await telemetry_hub.disconnect(zone_id, websocket)
 

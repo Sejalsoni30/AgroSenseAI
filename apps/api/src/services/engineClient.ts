@@ -26,6 +26,10 @@ export interface EngineEvaluatePayload {
   weather_forecast?: any;
   latitude_deg?: number;
   root_depth_m?: number;
+  heartbeat_age_seconds?: number;
+  is_connected?: boolean;
+  ec_ds_m?: number;
+  probe_id?: string;
 }
 
 export async function callEngineEvaluate(payload: EngineEvaluatePayload) {
@@ -55,6 +59,26 @@ export async function callEngineWhatIf(baseline: EngineEvaluatePayload, modifica
   } catch (err: any) {
     console.error('[EngineClient] WhatIf call failed:', err.message);
     throw new Error(`Decision Engine what-if failed: ${err.message}`);
+  }
+}
+
+export async function callEngineIoTIngest(packet: Record<string, any>) {
+  try {
+    const res = await axios.post(`${ENGINE_BASE_URL}/iot/ingest`, packet, { timeout: 5000 });
+    return res.data;
+  } catch (err: any) {
+    console.error('[EngineClient] IoT ingest call failed:', err.message);
+    throw new Error(`Decision Engine IoT ingest failed: ${err.message}`);
+  }
+}
+
+export async function callEngineIoTProbes() {
+  try {
+    const res = await axios.get(`${ENGINE_BASE_URL}/iot/probes`, { timeout: 5000 });
+    return res.data;
+  } catch (err: any) {
+    console.error('[EngineClient] IoT probes fetch failed:', err.message);
+    throw new Error(`Decision Engine IoT probes unreachable: ${err.message}`);
   }
 }
 

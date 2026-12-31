@@ -14,19 +14,36 @@ import {
 } from 'lucide-react';
 import { useFarm } from '../context/FarmContext';
 import { SourceBadge } from '../components/SourceBadge';
+import { ProbeHealthBadge } from '../components/ProbeHealthBadge';
+import { getEngineHttpUrl } from '../config/engine';
 
 export const ReliabilityCenterPage: React.FC = () => {
   const { activeFarm, zones } = useFarm();
   const [disagreementData, setDisagreementData] = useState<any | null>(null);
   const [loading, setLoading] = useState(false);
   const [recentReadings, setRecentReadings] = useState<any[]>([]);
+  const [liveProbesMap, setLiveProbesMap] = useState<Record<string, any>>({});
 
   useEffect(() => {
     if (activeFarm && zones.length > 0) {
       runDisagreementCheck();
       loadRecentFarmTelemetry();
+      loadLiveProbes();
     }
   }, [activeFarm, zones]);
+
+  const loadLiveProbes = async () => {
+    try {
+      const res = await axios.get(getEngineHttpUrl('/iot/probes'));
+      const map: Record<string, any> = {};
+      for (const p of res.data.probes || []) {
+        map[p.zone_id] = p;
+      }
+      setLiveProbesMap(map);
+    } catch (err) {
+      console.error('Failed to load live probe statuses:', err);
+    }
+  };
 
   const loadRecentFarmTelemetry = async () => {
     try {
@@ -55,8 +72,9 @@ export const ReliabilityCenterPage: React.FC = () => {
       }));
 
       // Call Python engine disagreement arbitration endpoint
-      const res = await axios.post('/engine/disagreement', { zones: zonesPayload });
+      const res = await axios.post(getEngineHttpUrl('/disagreement'), { zones: zonesPayload });
       setDisagreementData(res.data);
+      await loadLiveProbes();
     } catch (err) {
       console.error('Failed to run disagreement check:', err);
     } finally {
@@ -221,19 +239,42 @@ export const ReliabilityCenterPage: React.FC = () => {
         </p>
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          {zones.map((z, i) => (
-            <div key={z._id} className="p-4 bg-slate-50 rounded-xl border border-slate-200 text-xs space-y-1.5">
-              <div className="flex items-center justify-between">
-                <span className="font-bold text-slate-900">{z.name}</span>
-                <span className="text-[10px] font-semibold bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded">
-                  ONLINE
-                </span>
+          {zones.map((z, i) => {
+            const liveProbe = liveProbesMap[z._id];
+            return (
+              <div key={z._id} className="p-4 bg-slate-50 rounded-xl border border-slate-200 text-xs space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                  <span className="font-bold text-slate-900">{z.name}</span>
+                  <ProbeHealthBadge
+                    probeHealth={liveProbe?.probe_health}
+                    size="sm"
+                  />
+                </div>
+                <div className="text-slate-500">
+                  Hardware ID:{' '}
+                  <span className="font-mono text-slate-800">
+                    {liveProbe?.probe_id || z.sensorId || `FDR-PROBE-${i + 1}`}
+                  </span>
+                </div>
+                <div className="text-slate-500">
+                  MQTT Topic:{' '}
+                  <span className="font-mono text-[11px] text-slate-700 break-all">
+                    {liveProbe?.mqtt_topic || `agrosense/zones/${z._id}/telemetry`}
+                  </span>
+                </div>
+                <div className="text-slate-500">
+                  Soil Texture:{' '}
+                  <span className="font-semibold capitalize text-slate-800">{z.soilType.replace('_', ' ')}</span>
+                </div>
+                <div className="text-slate-500">
+                  Drift / Packet Count:{' '}
+                  <span className="text-slate-800 font-semibold">
+                    {liveProbe ? `${liveProbe.packet_count} packets • ${liveProbe.fault_mode}` : 'Standby (Awaiting WS Connect)'}
+                  </span>
+                </div>
               </div>
-              <div className="text-slate-500">Hardware ID: <span className="font-mono text-slate-800">{z.sensorId || `PROBE-${i+1}`}</span></div>
-              <div className="text-slate-500">Soil Texture: <span className="font-semibold capitalize text-slate-800">{z.soilType.replace('_', ' ')}</span></div>
-              <div className="text-slate-500">Drift Check: <span className="text-emerald-700 font-medium">No Drift Detected (&lt; 0.2%)</span></div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       </div>
     </div>

@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '../context/AuthContext';
+import { getEngineHttpUrl } from '../config/engine';
 
 export const SettingsPage: React.FC = () => {
   const { i18n } = useTranslation();
@@ -42,7 +43,7 @@ export const SettingsPage: React.FC = () => {
     }
 
     try {
-      const engineRes = await axios.get('/engine/health');
+      const engineRes = await axios.get(getEngineHttpUrl('/health'));
       if (engineRes.data.status === 'online') setEngineHealth('online');
       else setEngineHealth('offline');
     } catch {

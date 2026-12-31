@@ -69,7 +69,11 @@ const RunDecisionSchema = z.object({
   rainfall: z.number().nullable().optional(),
   rainfallSource: z.string().optional(),
   weatherAgeSeconds: z.number().optional(),
-  weatherForecast: z.any().optional()
+  weatherForecast: z.any().optional(),
+  heartbeatAgeSeconds: z.number().optional(),
+  isConnected: z.boolean().optional(),
+  ecDsM: z.number().optional(),
+  probeId: z.string().optional()
 });
 
 router.post('/evaluate', async (req: AuthRequest, res: Response, next: NextFunction) => {
@@ -114,7 +118,11 @@ router.post('/evaluate', async (req: AuthRequest, res: Response, next: NextFunct
       recent_moisture_history: recentMoistures,
       weather_forecast: data.weatherForecast,
       latitude_deg: farm.location.latitude,
-      root_depth_m: zone.rootDepthM
+      root_depth_m: zone.rootDepthM,
+      heartbeat_age_seconds: data.heartbeatAgeSeconds,
+      is_connected: data.isConnected ?? true,
+      ec_ds_m: data.ecDsM,
+      probe_id: data.probeId || zone.sensorId
     };
 
     // Execute Python Decision Engine

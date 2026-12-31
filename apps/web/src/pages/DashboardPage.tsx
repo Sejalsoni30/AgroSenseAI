@@ -28,12 +28,26 @@ import {
 import { useFarm } from '../context/FarmContext';
 import { ConfidenceBadge } from '../components/ConfidenceBadge';
 import { SourceBadge } from '../components/SourceBadge';
+import { ProbeHealthBadge } from '../components/ProbeHealthBadge';
+import { useProbeTelemetryStream } from '../hooks/useProbeTelemetryStream';
 
 export const DashboardPage: React.FC = () => {
   const { activeFarm, activeZone, zones } = useFarm();
   const [readings, setReadings] = useState<any[]>([]);
   const [latestDecision, setLatestDecision] = useState<any | null>(null);
   const [loading, setLoading] = useState(false);
+
+  // Live probe telemetry stream for immediate Dashboard Probe Health visibility
+  const { latestFrame, wsStatus } = useProbeTelemetryStream({
+    zoneId: activeZone?._id,
+    cropName: activeZone?.cropName || 'wheat',
+    growthStage: activeZone?.growthStage || 'development',
+    soilType: activeZone?.soilType || 'loam',
+    latitudeDeg: activeFarm?.location?.latitude || 28.6139,
+    rootDepthM: activeZone?.rootDepthM || 1.0,
+    probeId: activeZone?.sensorId,
+    autoConnect: Boolean(activeZone?._id),
+  });
 
   useEffect(() => {
     if (activeZone) {
@@ -97,16 +111,60 @@ export const DashboardPage: React.FC = () => {
           </p>
         </div>
 
-        <div className="flex items-center space-x-3">
+        <div className="flex flex-wrap items-center gap-2.5">
+          {activeZone && (
+            <ProbeHealthBadge
+              probeHealth={latestFrame?.probe_health}
+              size="sm"
+            />
+          )}
           <Link
             to="/irrigation"
             className="px-4 py-2.5 bg-forest-700 hover:bg-forest-800 text-white text-xs sm:text-sm font-bold rounded-lg transition shadow-sm flex items-center space-x-2"
           >
             <Droplet className="w-4 h-4" />
-            <span>Evaluate Irrigation</span>
+            <span>Live Telemetry &amp; Decision</span>
           </Link>
         </div>
       </div>
+
+      {/* Live Probe Telemetry Strip */}
+      {latestFrame && (
+        <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center space-x-3 text-xs">
+            <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+              wsStatus === 'connected' ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-600'
+            }`}>
+              {wsStatus === 'connected' ? 'LIVE STREAM' : 'SYNCING'}
+            </span>
+            <span className="text-slate-600">
+              Probe <strong className="font-mono text-slate-900">{latestFrame.probe_id}</strong> •{' '}
+              Moisture:{' '}
+              <strong className="text-slate-900">
+                {latestFrame.telemetry.soil_moisture_pct !== null
+                  ? `${latestFrame.telemetry.soil_moisture_pct.toFixed(1)}%`
+                  : 'Offline'}
+              </strong>{' '}
+              • Temp:{' '}
+              <strong className="text-slate-900">
+                {latestFrame.telemetry.temperature_c !== null
+                  ? `${latestFrame.telemetry.temperature_c.toFixed(1)}°C`
+                  : '—'}
+              </strong>{' '}
+              • RH:{' '}
+              <strong className="text-slate-900">
+                {latestFrame.telemetry.humidity_pct !== null
+                  ? `${latestFrame.telemetry.humidity_pct.toFixed(0)}%`
+                  : '—'}
+              </strong>
+            </span>
+          </div>
+          <Link to="/irrigation" className="text-xs font-bold text-forest-700 hover:underline flex items-center space-x-1">
+            <span>Open Ingestion Hub</span>
+            <ArrowRight className="w-3.5 h-3.5" />
+          </Link>
+        </div>
+      )}
 
       {/* KPI Cards Grid */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">

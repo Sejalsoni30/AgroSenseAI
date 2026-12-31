@@ -1,6 +1,15 @@
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
 import {
+  ResponsiveContainer,
+  AreaChart,
+  Area,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip
+} from 'recharts';
+import {
   Droplet,
   ShieldCheck,
   CloudSun,
@@ -8,30 +17,43 @@ import {
   RefreshCw,
   AlertTriangle,
   CheckCircle2,
-  HelpCircle,
   Activity,
   Layers,
   Sparkles,
   Info,
-  Calendar,
-  Clock,
-  ArrowRight,
-  TrendingDown
+  Radio,
+  Pause,
+  Play,
+  Thermometer,
+  Droplets,
+  Wifi,
+  WifiOff,
+  Terminal,
+  BookmarkCheck,
+  Wind,
+  FlaskConical
 } from 'lucide-react';
 import { useFarm } from '../context/FarmContext';
 import { ConfidenceBadge } from '../components/ConfidenceBadge';
 import { SourceBadge } from '../components/SourceBadge';
+import { ProbeHealthBadge } from '../components/ProbeHealthBadge';
+import { useProbeTelemetryStream } from '../hooks/useProbeTelemetryStream';
 
 export const IrrigationIntelligencePage: React.FC = () => {
   const { activeFarm, activeZone, zones, setActiveZone } = useFarm();
 
-  // Input form state
+  // Primary Ingestion Tab: Live IoT Stream (MQTT / WebSockets) replaces manual inputs by default
+  const [inputTab, setInputTab] = useState<'live' | 'csv' | 'manual'>('live');
+  const [autoEvalLive, setAutoEvalLive] = useState<boolean>(true);
+  const [showMqttGuide, setShowMqttGuide] = useState<boolean>(false);
+  const [snapshotSavedMsg, setSnapshotSavedMsg] = useState<string | null>(null);
+
+  // Manual override / fallback form state
   const [soilMoisture, setSoilMoisture] = useState<string>('24.5');
   const [moistureSource, setMoistureSource] = useState<string>('measured');
   const [temperature, setTemperature] = useState<string>('31.2');
   const [humidity, setHumidity] = useState<string>('44.0');
   const [rainfall, setRainfall] = useState<string>('0.0');
-  const [inputTab, setInputTab] = useState<'manual' | 'csv'>('manual');
 
   // CSV Import State
   const [csvText, setCsvText] = useState<string>('');
@@ -49,6 +71,33 @@ export const IrrigationIntelligencePage: React.FC = () => {
 
   // Language toggle for explanation summary
   const [langView, setLangView] = useState<'en' | 'hi'>('en');
+
+  // Live IoT Telemetry WebSocket Stream directly into FastAPI
+  const {
+    wsStatus,
+    isStreaming,
+    latestFrame,
+    history: streamHistory,
+    faultMode,
+    toggleStream,
+    injectFault,
+  } = useProbeTelemetryStream({
+    zoneId: activeZone?._id,
+    cropName: activeZone?.cropName || 'wheat',
+    growthStage: activeZone?.growthStage || 'development',
+    soilType: activeZone?.soilType || 'loam',
+    latitudeDeg: activeFarm?.location?.latitude || 28.6139,
+    rootDepthM: activeZone?.rootDepthM || 1.0,
+    probeId: activeZone?.sensorId,
+    autoConnect: Boolean(activeZone?._id),
+  });
+
+  // Automatically sync FastAPI live evaluation into UI when streaming
+  useEffect(() => {
+    if (inputTab === 'live' && autoEvalLive && latestFrame?.evaluation) {
+      setEvaluationResult(latestFrame.evaluation);
+    }
+  }, [latestFrame, inputTab, autoEvalLive]);
 
   // Auto-fetch weather when active farm changes
   useEffect(() => {
@@ -95,29 +144,57 @@ export const IrrigationIntelligencePage: React.FC = () => {
     }
     setEvaluating(true);
     setEvalError(null);
+    setSnapshotSavedMsg(null);
 
     try {
-      const smVal = soilMoisture.trim() === '' ? null : parseFloat(soilMoisture) / 100.0;
-      const tempVal = temperature.trim() === '' ? null : parseFloat(temperature);
-      const rhVal = humidity.trim() === '' ? null : parseFloat(humidity);
-      const rainVal = rainfall.trim() === '' ? null : parseFloat(rainfall);
+      const usingLive = inputTab === 'live' && latestFrame;
+      const smVal = usingLive
+        ? latestFrame.telemetry.soil_moisture_vol
+        : soilMoisture.trim() === ''
+        ? null
+        : parseFloat(soilMoisture) / 100.0;
+      const tempVal = usingLive
+        ? latestFrame.telemetry.temperature_c
+        : temperature.trim() === ''
+        ? null
+        : parseFloat(temperature);
+      const rhVal = usingLive
+        ? latestFrame.telemetry.humidity_pct
+        : humidity.trim() === ''
+        ? null
+        : parseFloat(humidity);
+      const rainVal = usingLive
+        ? latestFrame.telemetry.rainfall_mm ?? 0
+        : rainfall.trim() === ''
+        ? null
+        : parseFloat(rainfall);
+
+      const liveSrc = usingLive ? (latestFrame.source || 'simulated') : moistureSource;
 
       const payload = {
         zoneId: activeZone._id,
         soilMoisture: smVal,
-        soilMoistureSource: smVal !== null ? moistureSource : 'missing',
+        soilMoistureSource: smVal !== null ? liveSrc : 'missing',
         temperature: tempVal,
-        temperatureSource: tempVal !== null ? 'measured' : 'missing',
+        temperatureSource: tempVal !== null ? liveSrc : 'missing',
         humidity: rhVal,
-        humiditySource: rhVal !== null ? 'measured' : 'missing',
+        humiditySource: rhVal !== null ? liveSrc : 'missing',
         rainfall: rainVal,
-        rainfallSource: rainVal !== null ? 'measured' : 'missing',
+        rainfallSource: rainVal !== null ? liveSrc : 'missing',
         weatherAgeSeconds: weatherData?.age_seconds || 0,
-        weatherForecast: weatherData
+        weatherForecast: weatherData,
+        heartbeatAgeSeconds: usingLive ? latestFrame.telemetry.heartbeat_age_seconds : 0,
+        isConnected: usingLive ? latestFrame.telemetry.is_connected : true,
+        ecDsM: usingLive ? latestFrame.telemetry.ec_ds_m ?? undefined : undefined,
+        probeId: usingLive ? latestFrame.probe_id : activeZone.sensorId,
       };
 
       const res = await axios.post('/api/decisions/evaluate', payload);
       setEvaluationResult(res.data);
+      if (usingLive) {
+        setSnapshotSavedMsg('Live telemetry snapshot persisted to Audit History.');
+        setTimeout(() => setSnapshotSavedMsg(null), 3500);
+      }
     } catch (err: any) {
       console.error('Decision evaluation error:', err);
       setEvalError(err.response?.data?.error || 'Decision evaluation engine failed.');
@@ -284,25 +361,26 @@ export const IrrigationIntelligencePage: React.FC = () => {
           </div>
         </div>
 
-        {/* Input & Telemetry Ingestion Panel */}
+        {/* Live IoT Telemetry Ingestion Hub (MQTT / WebSockets) */}
         <div className="lg:col-span-2 bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-col justify-between">
           <div>
-            {/* Tabs */}
-            <div className="flex items-center justify-between pb-3 border-b border-slate-200 mb-4">
-              <div className="flex items-center space-x-2">
+            {/* Tabs + Live Probe Health Badge Header */}
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-200 mb-4">
+              <div className="flex flex-wrap items-center gap-1.5">
                 <button
-                  onClick={() => setInputTab('manual')}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition ${
-                    inputTab === 'manual'
+                  onClick={() => setInputTab('live')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center space-x-1.5 cursor-pointer ${
+                    inputTab === 'live'
                       ? 'bg-forest-700 text-white shadow-sm'
                       : 'text-slate-600 hover:bg-slate-100'
                   }`}
                 >
-                  Manual / Sensor Telemetry
+                  <Radio className="w-3.5 h-3.5" />
+                  <span>Live IoT Stream (MQTT / WS)</span>
                 </button>
                 <button
                   onClick={() => setInputTab('csv')}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition ${
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
                     inputTab === 'csv'
                       ? 'bg-forest-700 text-white shadow-sm'
                       : 'text-slate-600 hover:bg-slate-100'
@@ -310,15 +388,298 @@ export const IrrigationIntelligencePage: React.FC = () => {
                 >
                   CSV Batch Import
                 </button>
+                <button
+                  onClick={() => setInputTab('manual')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                    inputTab === 'manual'
+                      ? 'bg-forest-700 text-white shadow-sm'
+                      : 'text-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  Manual Override
+                </button>
               </div>
 
-              <span className="text-[11px] text-slate-400 font-medium hidden sm:inline">
-                Rule #2: Provenance Tagging Mandatory
-              </span>
+              <div className="flex items-center space-x-2">
+                <ProbeHealthBadge
+                  probeHealth={latestFrame?.probe_health}
+                  size="sm"
+                />
+              </div>
             </div>
 
-            {inputTab === 'manual' ? (
+            {inputTab === 'live' ? (
               <div className="space-y-4">
+                {/* WebSocket & MQTT Connection Telemetry Bar */}
+                <div className="p-3 bg-slate-900 text-slate-100 rounded-xl flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <span className={`inline-flex items-center space-x-1.5 px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                      wsStatus === 'connected'
+                        ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                        : wsStatus === 'connecting'
+                        ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                        : 'bg-rose-500/20 text-rose-300 border border-rose-500/40'
+                    }`}>
+                      {wsStatus === 'connected' ? <Wifi className="w-3 h-3" /> : <WifiOff className="w-3 h-3" />}
+                      <span>
+                        {wsStatus === 'connected'
+                          ? isStreaming
+                            ? 'WS STREAMING • FASTAPI'
+                            : 'WS PAUSED'
+                          : wsStatus.toUpperCase()}
+                      </span>
+                    </span>
+
+                    <span className="font-mono text-[11px] text-slate-300">
+                      Topic: <strong className="text-emerald-300">{latestFrame?.mqtt_topic || `agrosense/zones/${activeZone?._id || 'zone'}/telemetry`}</strong>
+                    </span>
+                  </div>
+
+                  <div className="flex items-center space-x-2">
+                    <span className="text-[11px] text-slate-400 font-mono">
+                      Seq #{latestFrame?.packet_seq || 0}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={toggleStream}
+                      className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-white text-[11px] font-bold flex items-center space-x-1 border border-slate-700 cursor-pointer"
+                    >
+                      {isStreaming ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
+                      <span>{isStreaming ? 'Pause' : 'Resume'}</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Live Probe Health Gatekeeper Diagnostic Card (Module B) */}
+                <ProbeHealthBadge
+                  probeHealth={latestFrame?.probe_health}
+                  size="lg"
+                  probeId={latestFrame?.probe_id || activeZone?.sensorId || 'FDR-PROBE'}
+                  rssiDbm={latestFrame?.telemetry?.rssi_dbm}
+                  batteryPct={latestFrame?.telemetry?.battery_pct}
+                  ecDsM={latestFrame?.telemetry?.ec_ds_m}
+                />
+
+                {/* Real-Time Streaming Readouts */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl">
+                    <div className="flex items-center justify-between text-[11px] text-slate-500 font-semibold">
+                      <span>Soil Moisture (θ)</span>
+                      <Droplets className="w-3.5 h-3.5 text-blue-600" />
+                    </div>
+                    <div className="text-xl font-black text-slate-900 mt-1">
+                      {latestFrame?.telemetry?.soil_moisture_pct !== null &&
+                      latestFrame?.telemetry?.soil_moisture_pct !== undefined
+                        ? `${latestFrame.telemetry.soil_moisture_pct.toFixed(1)}%`
+                        : '—'}
+                    </div>
+                    <div className="mt-1">
+                      <SourceBadge source={latestFrame?.source || 'simulated'} />
+                    </div>
+                  </div>
+
+                  <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl">
+                    <div className="flex items-center justify-between text-[11px] text-slate-500 font-semibold">
+                      <span>Probe Temp</span>
+                      <Thermometer className="w-3.5 h-3.5 text-amber-600" />
+                    </div>
+                    <div className="text-xl font-black text-slate-900 mt-1">
+                      {latestFrame?.telemetry?.temperature_c !== null &&
+                      latestFrame?.telemetry?.temperature_c !== undefined
+                        ? `${latestFrame.telemetry.temperature_c.toFixed(1)}°C`
+                        : '—'}
+                    </div>
+                    <div className="text-[10px] text-slate-500 mt-1 font-medium">
+                      Canopy Microclimate
+                    </div>
+                  </div>
+
+                  <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl">
+                    <div className="flex items-center justify-between text-[11px] text-slate-500 font-semibold">
+                      <span>Humidity (RH)</span>
+                      <CloudSun className="w-3.5 h-3.5 text-sky-600" />
+                    </div>
+                    <div className="text-xl font-black text-slate-900 mt-1">
+                      {latestFrame?.telemetry?.humidity_pct !== null &&
+                      latestFrame?.telemetry?.humidity_pct !== undefined
+                        ? `${latestFrame.telemetry.humidity_pct.toFixed(0)}%`
+                        : '—'}
+                    </div>
+                    <div className="text-[10px] text-slate-500 mt-1 font-medium">
+                      VPD Calibrated
+                    </div>
+                  </div>
+
+                  <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl">
+                    <div className="flex items-center justify-between text-[11px] text-slate-500 font-semibold">
+                      <span>Salinity / EC</span>
+                      <Activity className="w-3.5 h-3.5 text-purple-600" />
+                    </div>
+                    <div className="text-xl font-black text-slate-900 mt-1">
+                      {latestFrame?.telemetry?.ec_ds_m !== null &&
+                      latestFrame?.telemetry?.ec_ds_m !== undefined
+                        ? `${latestFrame.telemetry.ec_ds_m.toFixed(2)}`
+                        : '—'}
+                      <span className="text-xs font-semibold text-slate-500 ml-1">dS/m</span>
+                    </div>
+                    <div className="text-[10px] text-slate-500 mt-1 font-medium">
+                      Biofouling Threshold &gt; 3.5
+                    </div>
+                  </div>
+                </div>
+
+                {/* Real-Time Streaming Telemetry Chart */}
+                <div className="p-3 bg-slate-50/70 border border-slate-200 rounded-xl">
+                  <div className="flex items-center justify-between mb-2">
+                    <span className="text-[11px] font-bold text-slate-700 uppercase tracking-wider">
+                      Live Telemetry Stream (Moisture % vs Module B DRS %)
+                    </span>
+                    <span className="text-[10px] text-slate-500 font-mono">
+                      Last {streamHistory.length} packets
+                    </span>
+                  </div>
+                  <div className="h-36 w-full">
+                    {streamHistory.length > 0 ? (
+                      <ResponsiveContainer width="100%" height="100%">
+                        <AreaChart data={streamHistory}>
+                          <defs>
+                            <linearGradient id="liveMoistGrad" x1="0" y1="0" x2="0" y2="1">
+                              <stop offset="5%" stopColor="#16a34a" stopOpacity={0.35} />
+                              <stop offset="95%" stopColor="#16a34a" stopOpacity={0.02} />
+                            </linearGradient>
+                          </defs>
+                          <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                          <XAxis dataKey="time" tick={{ fontSize: 10, fill: '#64748b' }} />
+                          <YAxis domain={[0, 100]} tick={{ fontSize: 10, fill: '#64748b' }} unit="%" />
+                          <Tooltip
+                            contentStyle={{ fontSize: '11px', borderRadius: '8px', border: '1px solid #cbd5e1' }}
+                          />
+                          <Area
+                            type="monotone"
+                            dataKey="soilMoisturePct"
+                            name="Soil Moisture %"
+                            stroke="#15803d"
+                            strokeWidth={2}
+                            fill="url(#liveMoistGrad)"
+                            isAnimationActive={false}
+                            connectNulls={false}
+                          />
+                          <Area
+                            type="monotone"
+                            dataKey="drsPct"
+                            name="Module B DRS %"
+                            stroke="#0284c7"
+                            strokeWidth={1.5}
+                            strokeDasharray="4 2"
+                            fill="none"
+                            isAnimationActive={false}
+                          />
+                        </AreaChart>
+                      </ResponsiveContainer>
+                    ) : (
+                      <div className="h-full flex items-center justify-center text-xs text-slate-400">
+                        Connecting to FastAPI WebSocket stream...
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Gatekeeper Field Fault Injection & MQTT Hardware Guide */}
+                <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-[11px] font-bold text-slate-700 flex items-center space-x-1.5">
+                      <ShieldCheck className="w-3.5 h-3.5 text-forest-700" />
+                      <span>Test Module B Gatekeeper (Simulated Probe Faults):</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowMqttGuide(!showMqttGuide)}
+                      className="text-[11px] font-bold text-forest-700 hover:underline flex items-center space-x-1 cursor-pointer"
+                    >
+                      <Terminal className="w-3 h-3" />
+                      <span>{showMqttGuide ? 'Hide MQTT/HTTP Ingest Payload' : 'Connect Real MQTT / HTTP Probe'}</span>
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => injectFault('normal')}
+                      className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold border transition cursor-pointer flex items-center justify-center space-x-1 ${
+                        faultMode === 'normal'
+                          ? 'bg-emerald-600 text-white border-emerald-700 shadow-xs'
+                          : 'bg-white text-slate-700 border-slate-300 hover:bg-emerald-50'
+                      }`}
+                    >
+                      <CheckCircle2 className="w-3 h-3" />
+                      <span>Healthy Probe</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => injectFault('air_pocket')}
+                      className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold border transition cursor-pointer flex items-center justify-center space-x-1 ${
+                        faultMode === 'air_pocket'
+                          ? 'bg-rose-600 text-white border-rose-700 shadow-xs'
+                          : 'bg-white text-slate-700 border-slate-300 hover:bg-rose-50'
+                      }`}
+                    >
+                      <Wind className="w-3 h-3" />
+                      <span>Air Pocket</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => injectFault('biofouling')}
+                      className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold border transition cursor-pointer flex items-center justify-center space-x-1 ${
+                        faultMode === 'biofouling'
+                          ? 'bg-amber-600 text-white border-amber-700 shadow-xs'
+                          : 'bg-white text-slate-700 border-slate-300 hover:bg-amber-50'
+                      }`}
+                    >
+                      <FlaskConical className="w-3 h-3" />
+                      <span>Biofouling Drift</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => injectFault('disconnected')}
+                      className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold border transition cursor-pointer flex items-center justify-center space-x-1 ${
+                        faultMode === 'disconnected'
+                          ? 'bg-slate-800 text-white border-slate-900 shadow-xs'
+                          : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                      }`}
+                    >
+                      <WifiOff className="w-3 h-3" />
+                      <span>Disconnect Sensor</span>
+                    </button>
+                  </div>
+
+                  {showMqttGuide && (
+                    <div className="mt-2 p-3 bg-slate-900 text-slate-200 rounded-lg text-[11px] font-mono overflow-x-auto space-y-1.5">
+                      <div className="text-emerald-300 font-bold">
+                        POST /api/iot/ingest (or POST /engine/iot/ingest) • MQTT Topic: agrosense/zones/{activeZone?._id || 'zone-id'}/telemetry
+                      </div>
+                      <pre className="text-slate-300 leading-relaxed">{`{
+  "zone_id": "${activeZone?._id || 'zone-id'}",
+  "probe_id": "${activeZone?.sensorId || 'FDR-PROBE-01'}",
+  "soil_moisture": 23.4,
+  "temperature": 31.2,
+  "humidity": 44.5,
+  "ec_ds_m": 1.15,
+  "source": "measured",
+  "persist": true
+}`}</pre>
+                    </div>
+                  )}
+                </div>
+              </div>
+            ) : inputTab === 'manual' ? (
+              <div className="space-y-4">
+                <div className="p-2.5 bg-amber-50 border border-amber-200 rounded-xl text-[11px] text-amber-900 flex items-center space-x-2">
+                  <Info className="w-4 h-4 text-amber-700 flex-shrink-0" />
+                  <span>Manual Override Mode: Live IoT streaming is preferred; use manual values only during field inspection or sensor maintenance.</span>
+                </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
                     <label className="text-xs font-bold text-slate-700 mb-1 flex items-center justify-between">
@@ -437,20 +798,40 @@ export const IrrigationIntelligencePage: React.FC = () => {
             )}
           </div>
 
-          {/* Action Trigger Button */}
-          <div className="mt-5 pt-4 border-t border-slate-200 flex items-center justify-between">
-            <div className="text-[11px] text-slate-500">
-              Evaluated via deterministic FAO-56 Engine (Python FastAPI)
+          {/* Action Trigger Bar */}
+          <div className="mt-5 pt-4 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center space-x-3 text-[11px] text-slate-500">
+              {inputTab === 'live' ? (
+                <label className="flex items-center space-x-1.5 cursor-pointer font-medium text-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={autoEvalLive}
+                    onChange={(e) => setAutoEvalLive(e.target.checked)}
+                    className="w-3.5 h-3.5 accent-forest-700 rounded cursor-pointer"
+                  />
+                  <span>Auto-evaluate live FastAPI packets</span>
+                </label>
+              ) : (
+                <span>Evaluated via deterministic FAO-56 Engine (Python FastAPI)</span>
+              )}
+              {snapshotSavedMsg && (
+                <span className="text-emerald-700 font-bold">{snapshotSavedMsg}</span>
+              )}
             </div>
             <button
               onClick={handleRunDecision}
               disabled={evaluating}
-              className="px-6 py-2.5 bg-forest-700 hover:bg-forest-800 text-white font-bold rounded-xl text-sm transition shadow-md flex items-center space-x-2 disabled:opacity-60"
+              className="px-6 py-2.5 bg-forest-700 hover:bg-forest-800 text-white font-bold rounded-xl text-sm transition shadow-md flex items-center space-x-2 disabled:opacity-60 cursor-pointer"
             >
               {evaluating ? (
                 <>
                   <RefreshCw className="w-4 h-4 animate-spin" />
-                  <span>Computing Water Balance & Conformal Bounds...</span>
+                  <span>Computing Water Balance &amp; Conformal Bounds...</span>
+                </>
+              ) : inputTab === 'live' ? (
+                <>
+                  <BookmarkCheck className="w-4 h-4 text-forest-300" />
+                  <span>Persist Live Snapshot to Audit Log</span>
                 </>
               ) : (
                 <>

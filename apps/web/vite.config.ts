@@ -12,9 +12,10 @@ export default defineConfig({
       },
       '/engine': {
         target: 'http://localhost:8000',
-        changeOrigin: true
+        changeOrigin: true,
+        ws: true,
+        rewrite: (path) => path.replace(/^\/engine/, '')
       }
     }
   }
 });
-
