@@ -12,7 +12,8 @@ import {
   LogOut,
   Settings,
   Leaf,
-  Sparkles
+  Sparkles,
+  BellRing
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '../context/AuthContext';
@@ -47,6 +48,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
     { to: '/water', label: t('nav.waterManagement', 'Water Management'), icon: BarChart3 },
     { to: '/history', label: t('nav.decisionHistory', 'Audit & History'), icon: History },
     { to: '/assistant', label: t('nav.farmerAssistant', 'Farmer Assistant'), icon: Sparkles },
+    { to: '/alerts', label: t('nav.alerts', 'Instant Alerts (WA/SMS)'), icon: BellRing },
     { to: '/settings', label: t('nav.settings', 'Settings'), icon: Settings },
   ];
 

@@ -15,6 +15,7 @@ import feedbackRoutes from './routes/feedback.routes';
 import whatifRoutes from './routes/whatif.routes';
 import contactRoutes from './routes/contact.routes';
 import iotRoutes from './routes/iot.routes';
+import alertRoutes from './routes/alert.routes';
 import { seedDatabase } from './seed/seedData';
 import { Farm } from './models/Farm';
 
@@ -63,6 +64,7 @@ app.use('/api/feedback', feedbackRoutes);
 app.use('/api/whatif', whatifRoutes);
 app.use('/api/contact', contactRoutes);
 app.use('/api/iot', iotRoutes);
+app.use('/api/alerts', alertRoutes);
 
 // Centralized error handling
 app.use(errorHandler);

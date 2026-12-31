@@ -26,6 +26,7 @@ import {
   AlertTriangle
 } from 'lucide-react';
 import { useFarm } from '../context/FarmContext';
+import { useAlerts } from '../context/AlertContext';
 import { ConfidenceBadge } from '../components/ConfidenceBadge';
 import { SourceBadge } from '../components/SourceBadge';
 import { ProbeHealthBadge } from '../components/ProbeHealthBadge';
@@ -33,6 +34,7 @@ import { useProbeTelemetryStream } from '../hooks/useProbeTelemetryStream';
 
 export const DashboardPage: React.FC = () => {
   const { activeFarm, activeZone, zones } = useFarm();
+  const { notifyFromEngineAlerts } = useAlerts();
   const [readings, setReadings] = useState<any[]>([]);
   const [latestDecision, setLatestDecision] = useState<any | null>(null);
   const [loading, setLoading] = useState(false);
@@ -48,6 +50,18 @@ export const DashboardPage: React.FC = () => {
     probeId: activeZone?.sensorId,
     autoConnect: Boolean(activeZone?._id),
   });
+
+  useEffect(() => {
+    const alerts = latestFrame?.alerts || latestFrame?.evaluation?.alerts;
+    if (activeZone && Array.isArray(alerts) && alerts.length > 0) {
+      notifyFromEngineAlerts({
+        zoneId: activeZone._id,
+        zoneName: activeZone.name,
+        farmId: activeFarm?._id,
+        alerts,
+      });
+    }
+  }, [latestFrame, activeZone, activeFarm, notifyFromEngineAlerts]);
 
   useEffect(() => {
     if (activeZone) {

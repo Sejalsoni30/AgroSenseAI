@@ -34,6 +34,7 @@ export interface LiveTelemetryFrame {
     is_connected: boolean;
   };
   probe_health: ProbeHealthData;
+  alerts?: any[];
   evaluation: any;
 }
 
@@ -179,7 +180,7 @@ export function useProbeTelemetryStream(options: UseProbeTelemetryOptions) {
   }, [sendAction]);
 
   const injectFault = useCallback(
-    (mode: 'normal' | 'air_pocket' | 'biofouling' | 'disconnected') => {
+    (mode: 'normal' | 'air_pocket' | 'biofouling' | 'disconnected' | 'wilting_stress') => {
       setFaultMode(mode);
       sendAction({ action: 'inject_fault', mode });
     },

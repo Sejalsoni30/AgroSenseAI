@@ -31,9 +31,11 @@ import {
   Terminal,
   BookmarkCheck,
   Wind,
-  FlaskConical
+  FlaskConical,
+  BellRing
 } from 'lucide-react';
 import { useFarm } from '../context/FarmContext';
+import { useAlerts } from '../context/AlertContext';
 import { ConfidenceBadge } from '../components/ConfidenceBadge';
 import { SourceBadge } from '../components/SourceBadge';
 import { ProbeHealthBadge } from '../components/ProbeHealthBadge';
@@ -41,6 +43,7 @@ import { useProbeTelemetryStream } from '../hooks/useProbeTelemetryStream';
 
 export const IrrigationIntelligencePage: React.FC = () => {
   const { activeFarm, activeZone, zones, setActiveZone } = useFarm();
+  const { notifyFromEngineAlerts } = useAlerts();
 
   // Primary Ingestion Tab: Live IoT Stream (MQTT / WebSockets) replaces manual inputs by default
   const [inputTab, setInputTab] = useState<'live' | 'csv' | 'manual'>('live');
@@ -92,12 +95,21 @@ export const IrrigationIntelligencePage: React.FC = () => {
     autoConnect: Boolean(activeZone?._id),
   });
 
-  // Automatically sync FastAPI live evaluation into UI when streaming
+  // Automatically sync FastAPI live evaluation & trigger instant bilingual alerts
   useEffect(() => {
     if (inputTab === 'live' && autoEvalLive && latestFrame?.evaluation) {
       setEvaluationResult(latestFrame.evaluation);
     }
-  }, [latestFrame, inputTab, autoEvalLive]);
+    const alerts = latestFrame?.alerts || latestFrame?.evaluation?.alerts;
+    if (activeZone && Array.isArray(alerts) && alerts.length > 0) {
+      notifyFromEngineAlerts({
+        zoneId: activeZone._id,
+        zoneName: activeZone.name,
+        farmId: activeFarm?._id,
+        alerts,
+      });
+    }
+  }, [latestFrame, inputTab, autoEvalLive, activeZone, activeFarm, notifyFromEngineAlerts]);
 
   // Auto-fetch weather when active farm changes
   useEffect(() => {
@@ -601,7 +613,7 @@ export const IrrigationIntelligencePage: React.FC = () => {
                     </button>
                   </div>
 
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
                     <button
                       type="button"
                       onClick={() => injectFault('normal')}
@@ -613,6 +625,19 @@ export const IrrigationIntelligencePage: React.FC = () => {
                     >
                       <CheckCircle2 className="w-3 h-3" />
                       <span>Healthy Probe</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => injectFault('wilting_stress')}
+                      className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold border transition cursor-pointer flex items-center justify-center space-x-1 ${
+                        faultMode === 'wilting_stress'
+                          ? 'bg-orange-600 text-white border-orange-700 shadow-xs'
+                          : 'bg-white text-slate-700 border-slate-300 hover:bg-orange-50'
+                      }`}
+                    >
+                      <Droplet className="w-3 h-3" />
+                      <span>Wilting Stress</span>
                     </button>
 
                     <button
@@ -847,6 +872,33 @@ export const IrrigationIntelligencePage: React.FC = () => {
       {/* Decision Results Output Section */}
       {evaluationResult && (
         <div className="space-y-6 animate-in fade-in duration-300">
+          {/* Active Instant Bilingual Alerts Banner */}
+          {Array.isArray(evaluationResult.alerts) && evaluationResult.alerts.length > 0 && (
+            <div className="space-y-2.5">
+              {evaluationResult.alerts.map((al: any, idx: number) => (
+                <div
+                  key={idx}
+                  className={`p-4 rounded-xl border-2 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                    al.severity === 'critical'
+                      ? 'bg-rose-50 border-rose-300 text-rose-950'
+                      : 'bg-amber-50 border-amber-300 text-amber-950'
+                  }`}
+                >
+                  <div className="space-y-1 text-xs">
+                    <div className="font-extrabold uppercase tracking-wider text-[10px] flex items-center space-x-1.5">
+                      <BellRing className="w-3.5 h-3.5" />
+                      <span>Instant Bilingual Alert Fired (WhatsApp / SMS / Push)</span>
+                    </div>
+                    <div className="font-bold text-slate-900">{al.title?.en}</div>
+                    <div className="text-slate-700">{al.message?.en}</div>
+                    <div className="font-bold text-slate-900 pt-1">{al.title?.hi}</div>
+                    <div className="text-slate-700">{al.message?.hi}</div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
           {/* Main Decision Output Banner */}
           <ConfidenceBadge
             decision={evaluationResult.decision}

@@ -20,6 +20,7 @@ from .modules.uncertainty import monte_carlo_water_balance, compute_decision_and
 from .modules.explainability import generate_counterfactuals_and_explanation
 from .modules.whatif import simulate_scenario
 from .modules.iot_hub import telemetry_hub, start_optional_mqtt_subscriber
+from .modules.alerting import evaluate_alert_triggers
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
@@ -200,6 +201,23 @@ def run_full_pipeline(req_dict: Dict[str, Any]) -> Dict[str, Any]:
         abstention_reason=decision_info.get("abstention_reason")
     )
 
+    # Step 7: Instant Bilingual Alert Trigger Evaluation (Module H)
+    alerts = evaluate_alert_triggers(
+        decision=decision_info["decision"],
+        reliability_score=reliability["reliability_score"],
+        soil_moisture_vol=soil_moist,
+        theta_pwp=water_balance["theta_pwp"],
+        theta_refill_threshold=water_balance["theta_refill_threshold"],
+        dr_mm=water_balance["dr_mm"],
+        taw_mm=water_balance["taw_mm"],
+        stress_ratio=water_balance["stress_ratio"],
+        crop_name=crop_name,
+        zone_id=req_dict.get("zone_id") or "zone-default",
+        probe_health=reliability.get("probe_health"),
+        abstention_reason=decision_info.get("abstention_reason"),
+        timestamp_iso=req_dict.get("timestamp"),
+    )
+
     elapsed_ms = round((time.time() - start_time) * 1000.0, 2)
 
     return {
@@ -214,6 +232,7 @@ def run_full_pipeline(req_dict: Dict[str, Any]) -> Dict[str, Any]:
         "provenance": provenance,
         "recovery": recovery_result["recovery_log"],
         "explanation": explanation,
+        "alerts": alerts,
         "latency_ms": elapsed_ms
     }
 

@@ -85,7 +85,7 @@ class TelemetryHub:
 
     def set_fault_mode(self, zone_id: str, mode: str) -> Dict[str, Any]:
         probe = self.get_or_create_probe(zone_id)
-        allowed = {"normal", "air_pocket", "biofouling", "disconnected"}
+        allowed = {"normal", "air_pocket", "biofouling", "disconnected", "wilting_stress"}
         clean_mode = mode if mode in allowed else "normal"
         probe["fault_mode"] = clean_mode
 
@@ -98,6 +98,13 @@ class TelemetryHub:
             probe["base_moisture"] = base
             probe["recent_moisture_history"] = [
                 round(base + (i - 3) * 0.0025, 4) for i in range(6)
+            ]
+        elif clean_mode == "wilting_stress":
+            probe["disconnected_since_epoch"] = None
+            probe["last_seen_epoch"] = time.time()
+            stress_val = round(soil["pwp"] + 0.015, 4)
+            probe["recent_moisture_history"] = [
+                round(stress_val + (5 - i) * 0.004, 4) for i in range(6)
             ]
         elif clean_mode == "biofouling":
             probe["disconnected_since_epoch"] = None
@@ -261,6 +268,7 @@ class TelemetryHub:
                 "is_connected": is_connected,
             },
             "probe_health": evaluation["reliability"]["probe_health"],
+            "alerts": evaluation.get("alerts", []),
             "evaluation": evaluation,
         }
 
@@ -343,6 +351,23 @@ class TelemetryHub:
                 "is_connected": True,
                 "heartbeat_age_seconds": 0,
                 "rssi_dbm": -69,
+                "source": "simulated",
+            }
+        elif mode == "wilting_stress":
+            # Root-zone moisture depleted near Permanent Wilting Point (PWP)
+            stress_sm = round(soil["pwp"] + 0.012 + random.uniform(-0.003, 0.003), 4)
+            probe["last_seen_epoch"] = time.time()
+            packet = {
+                "zone_id": zone_id,
+                "probe_id": probe["probe_id"],
+                "soil_moisture": stress_sm,
+                "temperature": round(35.8 + math.sin(tick * 0.2) * 0.4, 1),
+                "humidity": round(28.0 + math.cos(tick * 0.2) * 1.5, 1),
+                "rainfall": 0.0,
+                "ec_ds_m": 1.4,
+                "is_connected": True,
+                "heartbeat_age_seconds": 0,
+                "rssi_dbm": -66,
                 "source": "simulated",
             }
         else:

@@ -1,8 +1,10 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import { Zone } from '../models/Zone';
+import { Farm } from '../models/Farm';
 import { Reading } from '../models/Reading';
 import { callEngineIoTIngest, callEngineIoTProbes } from '../services/engineClient';
+import { dispatchBilingualAlerts } from '../services/alertDispatcher';
 import { authMiddleware, AuthRequest } from '../middleware/auth';
 
 const router = Router();
@@ -79,6 +81,35 @@ router.post('/ingest', async (req: Request, res: Response, next: NextFunction) =
     }
 
     const frame = await callEngineIoTIngest(enriched);
+
+    // Automatically trigger bilingual WhatsApp/SMS/Push alert dispatch if FastAPI detected an alert
+    const alerts = frame?.alerts || frame?.evaluation?.alerts || [];
+    if (Array.isArray(alerts) && alerts.length > 0) {
+      let farmUserId: string | undefined;
+      let farmIdStr: string | undefined;
+      let zoneNameStr: string | undefined;
+      try {
+        const z = await Zone.findById(packet.zone_id);
+        if (z) {
+          zoneNameStr = z.name;
+          farmIdStr = z.farmId.toString();
+          const f = await Farm.findById(z.farmId);
+          if (f) farmUserId = f.userId.toString();
+        }
+      } catch {
+        // Ignore for synthetic test IDs
+      }
+
+      const dispatchedAlerts = await dispatchBilingualAlerts({
+        userId: farmUserId,
+        farmId: farmIdStr,
+        zoneId: packet.zone_id,
+        zoneName: zoneNameStr,
+        alerts,
+      });
+      frame.dispatchedAlerts = dispatchedAlerts;
+    }
+
     res.status(200).json(frame);
   } catch (err) {
     next(err);

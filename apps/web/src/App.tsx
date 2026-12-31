@@ -2,6 +2,7 @@ import React from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { FarmProvider } from './context/FarmContext';
+import { AlertProvider } from './context/AlertContext';
 import { AppLayout } from './components/AppLayout';
 
 import { LandingPage } from './pages/LandingPage';
@@ -16,6 +17,7 @@ import { WhatIfSimulatorPage } from './pages/WhatIfSimulatorPage';
 import { WaterManagementPage } from './pages/WaterManagementPage';
 import { DecisionHistoryPage } from './pages/DecisionHistoryPage';
 import { FarmerAssistantPage } from './pages/FarmerAssistantPage';
+import { AlertsPage } from './pages/AlertsPage';
 import { SettingsPage } from './pages/SettingsPage';
 
 // Protected Route Wrapper
@@ -44,12 +46,13 @@ export function App() {
   return (
     <AuthProvider>
       <FarmProvider>
-        <BrowserRouter
-          future={{
-            v7_startTransition: true,
-            v7_relativeSplatPath: true
-          }}
-        >
+        <AlertProvider>
+          <BrowserRouter
+            future={{
+              v7_startTransition: true,
+              v7_relativeSplatPath: true
+            }}
+          >
           <Routes>
             {/* Public Marketing & Combined Auth Routes */}
             <Route path="/" element={<LandingPage />} />
@@ -75,13 +78,15 @@ export function App() {
               <Route path="/water" element={<WaterManagementPage />} />
               <Route path="/history" element={<DecisionHistoryPage />} />
               <Route path="/assistant" element={<FarmerAssistantPage />} />
+              <Route path="/alerts" element={<AlertsPage />} />
               <Route path="/settings" element={<SettingsPage />} />
             </Route>
 
             {/* Catch-all */}
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
-        </BrowserRouter>
+          </BrowserRouter>
+        </AlertProvider>
       </FarmProvider>
     </AuthProvider>
   );

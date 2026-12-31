@@ -5,6 +5,7 @@ import { Zone } from '../models/Zone';
 import { Farm } from '../models/Farm';
 import { Reading } from '../models/Reading';
 import { callEngineEvaluate } from '../services/engineClient';
+import { dispatchBilingualAlerts } from '../services/alertDispatcher';
 import { authMiddleware, AuthRequest } from '../middleware/auth';
 
 const router = Router();
@@ -166,8 +167,21 @@ router.post('/evaluate', async (req: AuthRequest, res: Response, next: NextFunct
       isDemo: zone.isDemo
     });
 
+    // Automatically dispatch bilingual alerts if any critical trigger fired
+    let dispatchedAlerts: any[] = [];
+    if (Array.isArray(engineResult.alerts) && engineResult.alerts.length > 0) {
+      dispatchedAlerts = await dispatchBilingualAlerts({
+        userId: req.user?.id,
+        farmId: farm._id.toString(),
+        zoneId: zone._id.toString(),
+        zoneName: zone.name,
+        alerts: engineResult.alerts,
+      });
+    }
+
     res.status(200).json({
       runId: runDoc._id,
+      dispatchedAlerts,
       ...engineResult
     });
   } catch (err) {
